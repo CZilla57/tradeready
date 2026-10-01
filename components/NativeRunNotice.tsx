@@ -8,9 +8,9 @@ import {
   subscribeNativeRun,
 } from '../utils/nativeRunRuntime';
 
-// E-1 pending notice + E-2 warning (P12-012). The wording below is a
-// PLACEHOLDER: the playbook says the owner approves it. It must keep saying
-// that (a) empty lists are not lost data while the cloud copy loads, (b)
+// E-1 pending notice + E-2 warning (P12-012). The owner approved the wording
+// below as final on 2026-10-01 (charter decision log). Do not reword it
+// without the owner. It must keep saying that (a) empty lists are not lost data while the cloud copy loads, (b)
 // settings may be out of date, (c) invoices can be created once it loaded, and
 // (d) timer taps, trips and expenses from the widget or Siri are added then.
 export const NATIVE_RUN_PENDING_TEXT =
