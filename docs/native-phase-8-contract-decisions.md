@@ -455,6 +455,26 @@ slot as the current appointment once a reschedule has published.
   conversion/`handledAt` updates: conversion merges owned fields only
   (`convertedJobId`, `convertedCustomerId`, status `new→converted`) and
   preserves `history`/server status — 8.08 implements, 8.14 qualifies.
+- D-B3-5 **Lead date is the owner's local day (intentional difference, chosen
+  2026-10-02):** the server stamps a request's `createdAt` as a UTC instant
+  (`new Date().toISOString()`). RN dates the lead with
+  `r.createdAt.slice(0, 10)` (`utils/storage/bookingConversion.ts:70`), which
+  is the UTC day, so a booking made after 17:00 in Phoenix (UTC-7) is dated
+  tomorrow (an FA-039 class defect; the RN comment there accepts it as
+  informational). Native `NativeBookingIntake.localRequestDate`
+  (`N/Domain/NativeBookingIntake.swift`) converts the instant to a local
+  `YYYY-MM-DD` in the device's Gregorian calendar, and uses that date for both
+  the lead job's `createdAt` and the "Came in via booking link / customer
+  portal <date>" note. A value that is not a full instant (a bare date, a
+  timezone-less datetime, malformed input) keeps the first 10 characters, as
+  RN does. The recheck (`NativeScheduleBookingPolicy.recheckedIntakePlan`)
+  reuses the planner's lead jobs, so it has no second copy of the rule. RN is
+  unchanged (native-only build rules). For a Phoenix owner the two clients
+  date the same evening booking a day apart; the job id (`jbk_<requestId>`)
+  and everything else on the lead still match. Pinned by
+  `native/BookingIntakeTests/main.swift` test 14 (Phoenix, UTC and bare-date
+  cases); test 1 pins a Chicago calendar so it does not depend on the host
+  timezone.
 
 **Note (2026-09-27, Phase 12 task 12.00b.2-K, defect `P12-016`):** until this date intake had no
 production caller. It now runs at launch after the initial sync and after each foreground refresh
@@ -577,6 +597,7 @@ proof-less resolve accepted (L2); unknown/foreign 404 indistinguishability;
 | C15 | Hosted-page/browser evidence | BLOCKED (M2) | `tradeready-legal` unavailable |
 | C16 | Old-RN post-adoption rotation without update | BLOCKED (L1) | indistinguishable payload; inert-safe + prompt |
 | C17 | Proof-less legacy resolve verification | BLOCKED (L2) | accepted compat gap, qualified in 8.14 |
+| C18 | Lead `createdAt` and provenance note use the owner's local day (D-B3-5) | CHOSEN (intentional RN difference, 2026-10-02) | FA-039; RN keeps the UTC prefix |
 
 ## 12. Handoff for independent native work (8.01/8.02/8.03, 8.07 mocks)
 

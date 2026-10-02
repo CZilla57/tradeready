@@ -51,6 +51,13 @@ private func wireEqual(_ lhs: [some Encodable], _ rhs: [some Encodable]) -> Bool
 private let settings = decodeSettings()
 private let fixedNow = "2026-09-20T12:00:00.000Z"
 
+/// A pinned owner calendar, so lead dates never depend on the host timezone.
+private func calendar(_ identifier: String) -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: identifier)!
+    return calendar
+}
+
 private func idFactory(_ ids: String...) -> () -> String {
     var queue = ids
     var counter = 0
@@ -89,7 +96,8 @@ private func bookedRequest(status: String = "booked", id: String = "bk1700000001
 do {
     let plan = NativeBookingIntake.plan(
         requests: [decodeRequest(newRequestJSON)], jobs: [], customers: [],
-        settings: settings, makeCustomerID: idFactory("c_dana"), nowISO: { fixedNow })
+        settings: settings, makeCustomerID: idFactory("c_dana"), nowISO: { fixedNow },
+        calendar: calendar("America/Chicago"))
     expect(plan.changed, "new request produces a plan")
     expect(plan.customers.count == 1 && plan.customers[0].id == "c_dana", "customer created with injected id")
     let customer = plan.customers[0]
@@ -321,6 +329,37 @@ do {
            "job identity converges across devices (L3 pin)")
     expect(planA.customers[0].id != planB.customers[0].id,
            "customer creation stays time-based per device (L3 limitation retained)")
+}
+
+// 14. FA-039: the lead's createdAt is the owner's LOCAL date of the request
+// instant, not the UTC prefix. 03:30Z is 20:30 the previous evening in
+// Phoenix (UTC-7, no DST), so RN's `createdAt.slice(0, 10)` would date it
+// tomorrow.
+do {
+    let evening = decodeRequest("""
+    {"id":"bk_evening","status":"new","name":"Ana Cruz",
+     "phone":"","email":"","address":"","details":"Leaky faucet","preferredTiming":"",
+     "createdAt":"2026-08-08T03:30:00.000Z"}
+    """)
+    let phoenix = NativeBookingIntake.plan(
+        requests: [evening], jobs: [], customers: [],
+        settings: settings, makeCustomerID: idFactory("c_ana"), nowISO: { fixedNow },
+        calendar: calendar("America/Phoenix"))
+    expect(phoenix.jobs[0].createdAt == "2026-08-07", "Phoenix evening booking keeps the previous local day")
+    expect(phoenix.jobs[0].notes == "Came in via booking link 2026-08-07",
+           "provenance note uses the same local day")
+    let utc = NativeBookingIntake.plan(
+        requests: [evening], jobs: [], customers: [],
+        settings: settings, makeCustomerID: idFactory("c_ana"), nowISO: { fixedNow },
+        calendar: calendar("UTC"))
+    expect(utc.jobs[0].createdAt == "2026-08-08", "UTC owner keeps the UTC day")
+    var dateOnly = evening
+    dateOnly.createdAt = "2026-08-08"
+    let fallback = NativeBookingIntake.plan(
+        requests: [dateOnly], jobs: [], customers: [],
+        settings: settings, makeCustomerID: idFactory("c_ana"), nowISO: { fixedNow },
+        calendar: calendar("America/Phoenix"))
+    expect(fallback.jobs[0].createdAt == "2026-08-08", "a bare date is already local and never shifts")
 }
 
 if failures == 0 { print("PASS: native booking intake tests") }

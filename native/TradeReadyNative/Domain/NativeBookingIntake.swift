@@ -84,14 +84,16 @@ public enum NativeBookingIntake {
     /// Builds the conversion plan. `makeCustomerID` must be time-based and
     /// unique per call (RN parity: `c<Date.now()>_<counter>`); `nowISO`
     /// stamps `createdAt` on new customers. Both are injected so tests stay
-    /// deterministic and production stays clock-driven.
+    /// deterministic and production stays clock-driven. `calendar` is the
+    /// owner's local calendar that dates each lead (`localRequestDate`).
     public static func plan(
         requests: [Canonical.BookingRequest],
         jobs: [Canonical.Job],
         customers: [Canonical.Customer],
         settings: Canonical.Settings,
         makeCustomerID: () -> String,
-        nowISO: () -> String
+        nowISO: () -> String,
+        calendar: Calendar = localCalendar
     ) -> Plan {
         var nextCustomers = customers
         var nextJobs = jobs
@@ -153,7 +155,8 @@ public enum NativeBookingIntake {
                     request: request,
                     customer: linked,
                     isSlotBooking: isSlotBooking,
-                    settings: settings
+                    settings: settings,
+                    calendar: calendar
                 )
                 nextJobs.append(lead)
                 jobsChanged = true
@@ -242,14 +245,45 @@ public enum NativeBookingIntake {
 
     // MARK: - Lead construction (exact RN defaults/provenance)
 
+    /// The owner's local calendar: Gregorian in the device timezone, like
+    /// `NativeCashBasis.localCalendar` (never a non-Gregorian `.current`).
+    public static var localCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone.current
+        return calendar
+    }
+
+    /// The local `YYYY-MM-DD` of a request's `createdAt` in `calendar`.
+    ///
+    /// Intentional RN difference (FA-039, phase 8 contract D-B3-5): the
+    /// server stamps a UTC instant (`new Date().toISOString()`), and RN's
+    /// `createdAt.slice(0, 10)` (`utils/storage/bookingConversion.ts:70`)
+    /// takes its UTC date, which is tomorrow for an evening booking west of
+    /// UTC. A value that is not an instant (a bare date, a timezone-less
+    /// local datetime, or malformed input) is already local or unknowable, so
+    /// it keeps the first 10 characters exactly like RN.
+    static func localRequestDate(_ createdAt: String, calendar: Calendar) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var instant = formatter.date(from: createdAt)
+        if instant == nil {
+            formatter.formatOptions = [.withInternetDateTime]
+            instant = formatter.date(from: createdAt)
+        }
+        guard let instant else { return String(createdAt.prefix(10)) }
+        let parts = calendar.dateComponents([.year, .month, .day], from: instant)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     private static func makeLeadJob(
         id: String,
         request: Canonical.BookingRequest,
         customer: Canonical.Customer,
         isSlotBooking: Bool,
-        settings: Canonical.Settings
+        settings: Canonical.Settings,
+        calendar: Calendar
     ) -> Canonical.Job {
-        let requestDate = String(request.createdAt.prefix(10))
+        let requestDate = localRequestDate(request.createdAt, calendar: calendar)
         var notes = ""
         if isSlotBooking, let slot = request.slot {
             notes += "Booked online for \(slot.date) \(slot.start)\n"
