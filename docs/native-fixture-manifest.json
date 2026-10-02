@@ -921,7 +921,7 @@
    "testSources": [
     {
      "path": "native/LayoutMetricsTests",
-     "sha256": "3fc7045245fc31ed73f3cc30129c81e6ae510134077b1d0db1aec398dd71ef25"
+     "sha256": "287bf9c5efbc1d00b786870b6737fcc63d7371c1a7f76aaec36cead1f3bbd90c"
     }
    ],
    "fixtures": []
