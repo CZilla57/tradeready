@@ -56,6 +56,48 @@ enum NativeAIProviderKeyPolicy {
     static let saveButtonTitle = "Save key"
     static let removeButtonTitle = "Remove key"
 
+    // MARK: Provider picker and privacy copy (coach spec 2026-10-16 §3.5, §6.2)
+
+    static let providerPickerTitle = "Your provider"
+    static let providerPickerAccessibilityLabel = "Your AI provider"
+    static let noProviderTitle = "None"
+    static let keySavedSuffix = "Key saved"
+    static let removeAllKeysTitle = "Remove all keys"
+    static let removeAllKeysAccessibilityLabel = "Remove all AI provider keys"
+    static let removeAllKeysConfirmationTitle = "Remove all AI keys?"
+    static let removeAllKeysConfirmationMessage = "Every saved AI provider key is deleted from this device and the provider selection is reset to None. This cannot be undone."
+    static let removeAllKeysDone = "All AI keys removed."
+    static let removeAllKeysFailed = "The AI keys could not all be removed from this device. Try again."
+    static let providerChangeFailed = "The provider could not be changed. Try again."
+    static let credentialsNeverInBusinessFileNote = "Secure provider credentials are never written to the local business-data file."
+
+    /// A picker option: "OpenAI (ChatGPT) — Key saved" when a key is saved.
+    static func providerOptionLabel(_ provider: NativeAIProvider, keySaved: Bool) -> String {
+        keySaved ? "\(provider.displayName) — \(keySavedSuffix)" : provider.displayName
+    }
+
+    /// Where the coach's next message goes, for the PRIVACY copy.
+    enum PrivacyRoute: Equatable, Sendable {
+        case ownProvider(NativeAIProvider)
+        case onDevice
+        case backend
+    }
+
+    private static let businessSummary = "a summary of your business data (revenue, outstanding and overdue invoices, active jobs, top customers, tax estimate)"
+
+    /// §6.2: the privacy paragraph for the route. The backend text is the
+    /// pre-existing copy.
+    static func privacyText(for route: PrivacyRoute) -> String {
+        switch route {
+        case .ownProvider(let provider):
+            return "Each coach message includes \(businessSummary) so the coach can answer questions about your business. It is sent to \(provider.displayName) under your own account with them, and their terms and data-handling policies apply."
+        case .onDevice:
+            return "Simple requests are answered on your iPhone and your business summary stays on it. Pricing, tax, math and longer questions, and anything the on-device model can't answer, are sent to TradeReady AI with the same summary."
+        case .backend:
+            return "Each coach message includes \(businessSummary) so the coach can answer questions about your business. It is sent to the provider above."
+        }
+    }
+
     // MARK: Validation
 
     /// Whole-key length bounds, prefix included. Real keys are 56 (Groq) and
