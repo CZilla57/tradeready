@@ -276,7 +276,7 @@ func testCopy() {
                 "Groq API key — powers the AI chat tab (estimates, advice, invoice messages). Get a free key at console.groq.com — no billing required.",
                 "Groq hint (RN)")
     expectEqual(NativeAIProvider.anthropic.hint,
-                "Anthropic (Claude) API key — used for AI-generated invoice outreach messages. Get one at console.anthropic.com. Also used for receipt scanning and pricebook suggestions.",
+                "Anthropic (Claude) API key — powers the AI coach when selected. Also used for receipt scanning and pricebook suggestions. Get one at console.anthropic.com.",
                 "Anthropic hint (RN, plus the §3.6 OCR/pricebook note)")
     expectEqual(NativeAIProvider.groq.placeholder, "gsk_...", "Groq placeholder (RN)")
     expectEqual(NativeAIProvider.anthropic.placeholder, "sk-ant-...", "Anthropic placeholder (RN)")
@@ -306,6 +306,11 @@ func testPickerAndPrivacyCopy() {
     expect(P.privacyText(for: .onDevice).hasPrefix("Simple requests are answered on your iPhone and your business summary stays on it."), "on-device privacy copy (§6.2)")
     expect(P.privacyText(for: .onDevice).contains("sent to TradeReady AI with the same summary."), "on-device copy says what leaves the device")
     expect(P.privacyText(for: .backend).hasSuffix("It is sent to the provider above."), "backend privacy copy is unchanged")
+    expect(P.privacyText(for: .backendNamed).contains("sent to TradeReady AI") && !P.privacyText(for: .backendNamed).contains("the provider above"),
+           "selection-without-key backend privacy copy names TradeReady AI explicitly (F1)")
+    expectEqual(P.privacyRoute(for: NativeCoachProviderSummary(route: .backend(.unavailable), selection: nil)), .backend, "no selection → pre-existing backend copy")
+    expectEqual(P.privacyRoute(for: NativeCoachProviderSummary(route: .backend(.unavailable), selection: .xai)), .backendNamed, "selection without key on backend → named copy")
+    expectEqual(P.privacyRoute(for: NativeCoachProviderSummary(route: .onDevice, selection: .xai)), .onDevice, "selection without key on-device → on-device copy")
     expectEqual(P.credentialsNeverInBusinessFileNote, "Secure provider credentials are never written to the local business-data file.", "credentials note kept")
 }
 
@@ -439,6 +444,7 @@ func testApplyOutcome() {
 /// gate, sticky) the summary's analytics name is the route's, and the summary
 /// row is the §3.5 row for that situation.
 func testPrecedence() {
+    typealias P = NativeAIProviderKeyPolicy
     let selections: [NativeAIProvider?] = [nil] + NativeAIProvider.allCases.map { Optional($0) }
     for selection in selections {
         for keySaved in [false, true] {
@@ -475,7 +481,16 @@ func testPrecedence() {
                             expectEqual(summary.connection, "Your API key on this device", "\(label): row 1")
                             expectEqual(summary.service, selection.displayName, "\(label): row 1 service")
                         } else if let selection {
-                            expectEqual(summary.connection, "Key not set — using the options below", "\(label): row 2")
+                            expectEqual(summary.connection,
+                                        expectedName == "on_device" ? "Key not set — using Apple Intelligence on this device" : "Key not set — using TradeReady AI",
+                                        "\(label): row 2 names the tier actually used")
+                            let privacy = P.privacyText(for: P.privacyRoute(for: summary))
+                            if expectedName == "on_device" {
+                                expectEqual(privacy, P.privacyText(for: .onDevice), "\(label): row 2 on-device privacy text")
+                            } else {
+                                expect(privacy.contains("sent to TradeReady AI") && !privacy.contains("the provider above"),
+                                       "\(label): row 2 backend privacy text names TradeReady AI, never \"the provider above\"")
+                            }
                             expectEqual(summary.selectedWithoutKey, selection, "\(label): row 2 names the selection")
                         } else if expectedName == "on_device" {
                             expectEqual(summary.service, "Apple Intelligence (on this device)", "\(label): row 3")
@@ -621,6 +636,12 @@ func testProviderValidation() {
     // other's keys apart and do not try.
     expectEqual(P.outcome(for: kimiKey, provider: .deepseek), .store(kimiKey), "DeepSeek accepts an sk- key")
     expectEqual(P.outcome(for: deepseekKey, provider: .kimi), .store(deepseekKey), "Moonshot accepts an sk- key")
+    // F5: DeepSeek and Moonshot also refuse Anthropic's and OpenRouter's keys.
+    for provider in [NativeAIProvider.deepseek, .kimi] {
+        expectEqual(P.outcome(for: anthropicKey, provider: provider), .rejected(.wrongPrefix), "\(provider.displayName) rejects an sk-ant- key")
+        expectEqual(P.outcome(for: openrouterKey, provider: provider), .rejected(.wrongPrefix), "\(provider.displayName) rejects an sk-or- key")
+        expectEqual(provider.rejectedPrefixes, ["sk-ant-", "sk-or-"], "\(provider.displayName) rejected prefixes")
+    }
     // OpenRouter's key is not an OpenAI-style key, and vice versa.
     expectEqual(P.outcome(for: openrouterKey, provider: .openrouter), .store(openrouterKey), "OpenRouter accepts sk-or-")
 
@@ -1572,6 +1593,23 @@ func testDeletionClearRemovesBoundaryRecords() {
     expectEqual(boundaryRecords(backend).count, steps.count, "M7: sign-out's clearAccountValues keeps the step records")
     do { try store.clearAllValues() } catch { expect(false, "M7: deletion clear threw \(error)") }
     expect(boundaryRecords(backend).isEmpty, "M7: deletion's clearAllValues removes every step record")
+
+    // F6: the whole-service Keychain delete is verified by a read over the
+    // account wipe's accounts (the real Keychain cannot be made to leave an
+    // item behind, so the verification is exercised through its seam).
+    let accounts = NativeKeychainSecureSettingsStore.clearAccountValueAccounts
+    do {
+        try NativeKeychainBackend.verifyAccountsRemoved(accounts, read: { _ in nil })
+        expect(true, "F6: all accounts gone verifies")
+    } catch { expect(false, "F6: a clean wipe threw \(error)") }
+    for survivor in accounts {
+        do {
+            try NativeKeychainBackend.verifyAccountsRemoved(accounts, read: { $0 == survivor ? Data([1]) : nil })
+            expect(false, "F6: a surviving \(survivor) item must fail verification")
+        } catch NativeSecureSettingsStoreError.verificationFailed(let key) {
+            expectEqual(key, survivor, "F6: verification names the surviving account")
+        } catch { expect(false, "F6: wrong error for \(survivor): \(error)") }
+    }
 }
 
 /// Review M1: scene activation re-reads a record that was unreadable at

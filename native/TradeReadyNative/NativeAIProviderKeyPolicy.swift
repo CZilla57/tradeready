@@ -81,6 +81,22 @@ enum NativeAIProviderKeyPolicy {
         case ownProvider(NativeAIProvider)
         case onDevice
         case backend
+        /// The backend route while a selected provider has no saved key: the
+        /// PROVIDER row names the unkeyed provider, so "the provider above"
+        /// would read as that provider. Names TradeReady AI explicitly.
+        case backendNamed
+    }
+
+    /// The privacy route for a coach summary: the on-device text when the
+    /// route is on-device, and TradeReady AI named explicitly (never "the
+    /// provider above") when a selected provider has no key and the backend
+    /// answers.
+    static func privacyRoute(for summary: NativeCoachProviderSummary) -> PrivacyRoute {
+        switch summary.provider {
+        case .ownKey(let own): return .ownProvider(own)
+        case .onDevice: return .onDevice
+        case .backend: return summary.selectedWithoutKey == nil ? .backend : .backendNamed
+        }
     }
 
     private static let businessSummary = "a summary of your business data (revenue, outstanding and overdue invoices, active jobs, top customers, tax estimate)"
@@ -95,6 +111,8 @@ enum NativeAIProviderKeyPolicy {
             return "Simple requests are answered on your iPhone and your business summary stays on it. Pricing, tax, math and longer questions, and anything the on-device model can't answer, are sent to TradeReady AI with the same summary."
         case .backend:
             return "Each coach message includes \(businessSummary) so the coach can answer questions about your business. It is sent to the provider above."
+        case .backendNamed:
+            return "Each coach message includes \(businessSummary) so the coach can answer questions about your business. It is sent to TradeReady AI, not to the provider you selected, because that provider has no saved key."
         }
     }
 

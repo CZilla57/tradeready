@@ -130,8 +130,8 @@ enum NativeAIProvider: String, CaseIterable, Sendable {
     /// whose prefix is a superset (`sk-ant-` and `sk-or-` both begin `sk-`).
     var rejectedPrefixes: [String] {
         switch self {
-        case .openai: return ["sk-ant-", "sk-or-"]
-        case .anthropic, .xai, .deepseek, .kimi, .groq, .openrouter: return []
+        case .openai, .deepseek, .kimi: return ["sk-ant-", "sk-or-"]
+        case .anthropic, .xai, .groq, .openrouter: return []
         }
     }
 
@@ -177,7 +177,7 @@ enum NativeAIProvider: String, CaseIterable, Sendable {
     var hint: String {
         switch self {
         case .anthropic:
-            return "Anthropic (Claude) API key — used for AI-generated invoice outreach messages. Get one at console.anthropic.com. Also used for receipt scanning and pricebook suggestions."
+            return "Anthropic (Claude) API key — powers the AI coach when selected. Also used for receipt scanning and pricebook suggestions. Get one at console.anthropic.com."
         case .openai:
             return "OpenAI API key — powers the AI chat tab. A ChatGPT Plus subscription does not include API access. Create a key at platform.openai.com."
         case .xai:

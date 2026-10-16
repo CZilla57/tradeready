@@ -5682,7 +5682,8 @@ struct StoreIntegrationTests {
             let groqKey = "gsk_" + String(repeating: "Zq7-", count: 10)
             func makeCoachStore(
                 _ tag: String, onDevice: CoachFakeOnDevice?, loader: CoachRouteTestLoader,
-                recorder: RecordingAnalytics, keychain: HostInMemoryKeychain
+                recorder: RecordingAnalytics, keychain: HostInMemoryKeychain,
+                backendURL: URL? = URL(string: "https://backend.invalid")
             ) throws -> AppStore {
                 let dir = FileManager.default.temporaryDirectory
                     .appendingPathComponent("tradeready-coach-tiers-\(tag)-\(UUID().uuidString)", isDirectory: true)
@@ -5702,7 +5703,7 @@ struct StoreIntegrationTests {
                     // No generator on the transport: the store's
                     // `onDeviceCoach` parameter supplies it (the app's wiring).
                     coachTransport: NativeCoachTransport(
-                        backendBaseURL: URL(string: "https://backend.invalid")!, loader: loader,
+                        backendBaseURL: backendURL, loader: loader,
                         onDeviceTimeout: .seconds(5)
                     ),
                     onDeviceCoach: onDevice,
@@ -5778,7 +5779,7 @@ struct StoreIntegrationTests {
                 expect(store.setCoachProvider(.xai), "coach tiers: select xAI with no key saved")
                 let summary = store.coachProviderSummary
                 expect(summary.selectedWithoutKey == .xai && summary.service == "xAI (Grok)"
-                       && summary.connection == "Key not set — using the options below" && summary.analyticsName == "on_device",
+                       && summary.connection == "Key not set — using Apple Intelligence on this device" && summary.analyticsName == "on_device",
                        "coach tiers: summary row 2 (selected, no key) names the provider and reports the real route")
 
                 let simple = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: true)
@@ -5926,6 +5927,97 @@ struct StoreIntegrationTests {
                 expect(reply.answeredBy == .backend && fake.calls == 0, "coach tiers: unavailable → backend, fake not called")
                 expect(events(recorder, "ai_chat_backend_used") == [["reason": "unavailable"]],
                        "coach tiers: ai_chat_backend_used(unavailable) carries no detail")
+            }
+
+            // F2: a backend route that fails its preconditions (no backend
+            // URL, or no session) makes no request, so it is neither sticky
+            // nor an `ai_chat_backend_used` event.
+            do {
+                for (label, backendURL, session) in [
+                    ("no backend URL", nil, Optional(Data("{\"access_token\":\"t\"}".utf8))),
+                    ("no session", URL(string: "https://backend.invalid"), Optional(Data("{}".utf8))),
+                ] as [(String, URL?, Data?)] {
+                    let fake = CoachFakeOnDevice()
+                    fake.isAvailable = false
+                    let loader = CoachRouteTestLoader()
+                    let recorder = RecordingAnalytics()
+                    let store = try makeCoachStore("precondition", onDevice: fake, loader: loader, recorder: recorder,
+                                                    keychain: HostInMemoryKeychain(), backendURL: backendURL)
+                    store.scheduleBookingSessionOverride = session
+                    do {
+                        _ = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                        expect(false, "coach F2 (\(label)): the backend precondition failure throws")
+                    } catch let error as NativeCoachTransportError {
+                        expect(error == (backendURL == nil ? .backendNotConfigured : .signInRequired), "coach F2 (\(label)): the precondition error surfaces")
+                    } catch {
+                        expect(false, "coach F2 (\(label)): wrong error \(error)")
+                    }
+                    expect(loader.hosts.isEmpty, "coach F2 (\(label)): no network request")
+                    expect(events(recorder, "ai_chat_backend_used").isEmpty, "coach F2 (\(label)): no ai_chat_backend_used event")
+                    expect(!store.coachConversationUsedBackend, "coach F2 (\(label)): the conversation is not sticky")
+                    expect(events(recorder, "ai_chat_sent").count == 1, "coach F2 (\(label)): ai_chat_sent still fires")
+                }
+                // On-device fails, then the fallback fails its preconditions: same.
+                let fake = CoachFakeOnDevice()
+                fake.error = NativeOnDeviceCoachError.doesNotFit
+                let loader = CoachRouteTestLoader()
+                let recorder = RecordingAnalytics()
+                let store = try makeCoachStore("precondition-fallback", onDevice: fake, loader: loader, recorder: recorder,
+                                                keychain: HostInMemoryKeychain(), backendURL: nil)
+                do {
+                    _ = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                    expect(false, "coach F2 fallback: throws")
+                } catch let error as NativeCoachTransportError {
+                    expect(error == .backendNotConfigured, "coach F2 fallback: the precondition error surfaces plain")
+                } catch {
+                    expect(false, "coach F2 fallback: wrong error \(error)")
+                }
+                expect(events(recorder, "ai_chat_backend_used").isEmpty && !store.coachConversationUsedBackend && loader.hosts.isEmpty,
+                       "coach F2 fallback: no event, no sticky, no request when the fallback never reached the network")
+            }
+
+            // F3: an account boundary / New chat during on-device generation
+            // must not fall back to the backend with the old owner's session.
+            do {
+                let fake = CoachFakeOnDevice()
+                fake.error = NativeOnDeviceCoachError.doesNotFit
+                let loader = CoachRouteTestLoader()
+                let recorder = RecordingAnalytics()
+                let store = try makeCoachStore("boundary-fallback", onDevice: fake, loader: loader, recorder: recorder,
+                                                keychain: HostInMemoryKeychain())
+                fake.duringRespond = { await MainActor.run { store.bumpCoachConversationGeneration() } }
+                do {
+                    _ = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                    expect(false, "coach F3: a boundary during on-device generation cancels the turn")
+                } catch is CancellationError {
+                    expect(true, "coach F3: CancellationError")
+                } catch {
+                    expect(false, "coach F3: wrong error \(error)")
+                }
+                expect(fake.calls == 1, "coach F3: the on-device model ran")
+                expect(loader.hosts.isEmpty, "coach F3: no backend request after the boundary")
+                expect(events(recorder, "ai_chat_backend_used").isEmpty, "coach F3: no ai_chat_backend_used event")
+                expect(!store.coachConversationUsedBackend, "coach F3: not sticky")
+                // Control: with no boundary the same failure still falls back.
+                fake.duringRespond = nil
+                let ok = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                expect(ok.answeredBy == .backend && ok.fallback == .context && loader.hosts == ["backend.invalid"],
+                       "coach F3: without a boundary the fallback still runs")
+            }
+
+            // F4: re-picking the stored selection saves and emits nothing.
+            do {
+                let recorder = RecordingAnalytics()
+                let store = try makeCoachStore("repick", onDevice: CoachFakeOnDevice(), loader: CoachRouteTestLoader(),
+                                                recorder: recorder, keychain: HostInMemoryKeychain())
+                expect(store.setCoachProvider(.xai), "coach F4: first pick succeeds")
+                expect(events(recorder, "ai_provider_selected") == [["provider": "xai"]], "coach F4: the first pick emits once")
+                expect(store.setCoachProvider(.xai), "coach F4: re-picking returns true")
+                expect(events(recorder, "ai_provider_selected").count == 1, "coach F4: re-picking the current selection emits nothing")
+                expect(store.setCoachProvider(.groq) && events(recorder, "ai_provider_selected").count == 2
+                       && store.coachProviderSelection == .groq, "coach F4: a real change still emits")
+                expect(store.setCoachProvider(nil) && store.setCoachProvider(nil) && events(recorder, "ai_provider_selected").count == 3,
+                       "coach F4: re-picking an explicit None emits nothing")
             }
 
             // Campaign drafting never calls the on-device tier.
@@ -6216,7 +6308,7 @@ struct StoreIntegrationTests {
                    "I4 the provider summary never carries the key")
             store.coachOwnKeyOverride = (.anthropic, "")
             expect(store.coachProviderSummary.service == "Anthropic (Claude)"
-                       && store.coachProviderSummary.connection == "Key not set — using the options below"
+                       && store.coachProviderSummary.connection == "Key not set — using TradeReady AI"
                        && store.coachProviderSummary.analyticsName == "backend",
                    "I4 Anthropic selected without a key: Settings says Key not set and routing falls through")
         }
@@ -7023,10 +7115,13 @@ private final class CoachFakeOnDevice: NativeOnDeviceCoachGenerating, @unchecked
     var error: Error?
     private(set) var calls = 0
     private(set) var lastSystemPrompt: String?
+    /// Runs inside the generation, before it returns or throws.
+    var duringRespond: (@Sendable () async -> Void)?
 
     func respond(systemPrompt: String, history: [NativeCoachMessage], maxTokens: Int) async throws -> String {
         calls += 1
         lastSystemPrompt = systemPrompt
+        if let duringRespond { await duringRespond() }
         if let error { throw error }
         return reply
     }

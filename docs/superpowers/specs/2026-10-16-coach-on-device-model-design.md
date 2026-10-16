@@ -204,7 +204,7 @@ The PROVIDER section reads the route (§2.1):
 | Situation | Service | Connection |
 |---|---|---|
 | Own provider with a saved key | the display name | "Your API key on this device" |
-| Own provider selected, no key | the display name | "Key not set — using the options below" |
+| Own provider selected, no key | the display name | "Key not set — using Apple Intelligence on this device" or "Key not set — using TradeReady AI" (the tier actually used) |
 | On-device | "Apple Intelligence (on this device)" | "Pricing, tax and longer questions use TradeReady AI" |
 | Backend | "TradeReady AI" | "Backend managed" |
 
