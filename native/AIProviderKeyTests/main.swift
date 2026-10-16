@@ -2158,6 +2158,21 @@ func testConsentStore() {
 }
 
 func testConsentCopy() {
+    do {
+        typealias P = NativeAIProviderKeyPolicy
+        expectEqual(P.dataSharingSectionTitle, "AI DATA SHARING", "data sharing: section title")
+        expectEqual(P.dataSharingEmptyState, "You haven't allowed any AI service yet. You'll be asked before anything is sent.", "data sharing: empty state")
+        expectEqual(P.withdrawButtonTitle, "Withdraw", "data sharing: button title")
+        expectEqual(P.withdrawFailed, "Permission could not be withdrawn. Try again.", "data sharing: failure line")
+        expectEqual(P.privacyConsentSentence, "You're asked before anything is first sent to each AI service.", "data sharing: PRIVACY sentence")
+        expectEqual(P.withdrawAccessibilityLabel(recipientName: "Anthropic (Claude)"), "Withdraw permission for Anthropic (Claude)", "data sharing: a11y label")
+        expectEqual(P.withdrawConfirmationTitle(recipientName: "TradeReady AI"), "Withdraw permission for TradeReady AI?", "data sharing: confirmation title")
+        expectEqual(P.withdrawConfirmationMessage(recipientName: "TradeReady AI"), "Nothing more is sent to TradeReady AI until you allow it again.", "data sharing: confirmation message")
+        let date = Date(timeIntervalSince1970: 1_760_000_000)
+        expectEqual(P.allowedLine(on: date), "Allowed \(date.formatted(date: .abbreviated, time: .omitted))", "data sharing: Allowed {date}")
+        expect(P.allowedLine(on: date).hasPrefix("Allowed "), "data sharing: Allowed prefix")
+        expect(!P.privacyText(for: .backend).contains(P.privacyConsentSentence), "data sharing: pinned privacy text unchanged")
+    }
     typealias C = NativeAIConsent
     let tr = NativeAIRecipient.tradeReadyAI
     let ant = NativeAIRecipient.ownKey(.anthropic)

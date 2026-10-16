@@ -71,6 +71,33 @@ enum NativeAIProviderKeyPolicy {
     static let providerChangeFailed = "The provider could not be changed. Try again."
     static let credentialsNeverInBusinessFileNote = "Secure provider credentials are never written to the local business-data file."
 
+    // MARK: AI DATA SHARING copy (consent spec 2026-10-16 §4.4)
+
+    static let dataSharingSectionTitle = "AI DATA SHARING"
+    static let dataSharingEmptyState = "You haven't allowed any AI service yet. You'll be asked before anything is sent."
+    static let withdrawButtonTitle = "Withdraw"
+    static let withdrawFailed = "Permission could not be withdrawn. Try again."
+    /// Shown after the PRIVACY route paragraph (its own line, so the pinned
+    /// `privacyText(for:)` copy is unchanged).
+    static let privacyConsentSentence = "You're asked before anything is first sent to each AI service."
+
+    /// "Allowed Oct 16, 2026" (the date in the device's locale).
+    static func allowedLine(on date: Date) -> String {
+        "Allowed \(date.formatted(date: .abbreviated, time: .omitted))"
+    }
+
+    static func withdrawAccessibilityLabel(recipientName name: String) -> String {
+        "Withdraw permission for \(name)"
+    }
+
+    static func withdrawConfirmationTitle(recipientName name: String) -> String {
+        "Withdraw permission for \(name)?"
+    }
+
+    static func withdrawConfirmationMessage(recipientName name: String) -> String {
+        "Nothing more is sent to \(name) until you allow it again."
+    }
+
     /// A picker option: "OpenAI (ChatGPT) — Key saved" when a key is saved.
     static func providerOptionLabel(_ provider: NativeAIProvider, keySaved: Bool) -> String {
         keySaved ? "\(provider.displayName) — \(keySavedSuffix)" : provider.displayName
