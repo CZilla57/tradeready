@@ -183,10 +183,10 @@ There is no Fable review. This change handles no credentials or money: it gates 
 | Step | Model | State | Result / notes |
 |---|---|---|---|
 | 0 setup | orchestrator | done | Spec committed to master f28a5c4f; worktree `.claude/worktrees/ai-consent` on `feat/ai-consent` |
-| 1 core | Sonnet | running | in `ai-consent` worktree |
-| 2A transport guard | Sonnet | not started | |
-| 2B consent sheet | Sonnet | not started | |
-| 2C analytics + docs | Haiku | running | started early in `ai-consent-analytics` (no dependency on core) |
+| 1 core | Sonnet | done | ec59d59d. ai-provider-key 2083/2083, migration, deletion, store-integration, error-redaction green. Context lines for campaign/receipt/pricebook read "To …, TradeReady needs to send it to {name}." (spec gave "…"); grants(in:) empty on version mismatch |
+| 2A transport guard | Sonnet | running | worktree `ai-consent-transport` |
+| 2B consent sheet | Sonnet | running | worktree `ai-consent-sheet` |
+| 2C analytics + docs | Haiku | done | 70a748e2, merged 1413bcf3. analytics-event 590, transport 227 green; phase11 1 expected FAIL until Wave 3. Runsheet AI-21..AI-26 |
 | merge + compile | orchestrator | not started | |
 | 3 AppStore | Opus | not started | |
 | aggregate after 3 | orchestrator | not started | |
