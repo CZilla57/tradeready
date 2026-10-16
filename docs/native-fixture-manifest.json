@@ -7,7 +7,7 @@
    "testSources": [
     {
      "path": "native/AccessibilityAuditTests",
-     "sha256": "f03500c679adaff63cce9c97768bdb82969644231ccac8f7b07b443450af5da3"
+     "sha256": "46236426e09448e0d456628db513da70802eed14498bdbac61850a1f2f55bcf2"
     }
    ],
    "fixtures": []
@@ -491,11 +491,11 @@
   },
   "coach-transport": {
    "script": "native/run-coach-transport-tests.sh",
-   "scriptSha256": "0b6a82fca1d8a81d5f630a39277b6ef923a7137e891b4f918f0e5438e4a0a770",
+   "scriptSha256": "09da7a2949ee51958bdde8a7d536e467450becc4f9e2507db9c2cb9975ea7dd0",
    "testSources": [
     {
      "path": "native/CoachTransportTests",
-     "sha256": "08e744df50463c4c12a25b97ec17b78d9cc4fe6c9187f03b17f98aa27ed55ef4"
+     "sha256": "706c6241da9b60fe74d4437859f561e7dfb0f5dc1a05b0e786f72b79905edcb7"
     }
    ],
    "fixtures": []
@@ -1019,7 +1019,7 @@
    "testSources": [
     {
      "path": "native/LayoutMetricsTests",
-     "sha256": "3b1b63e0d76240996c67607ccf3c73594644fe8793791218bd9d7339dc68919e"
+     "sha256": "82418f8534eba4c282871a5c4a836456e039b1ac6861468573c63ff1196c4567"
     }
    ],
    "fixtures": []
@@ -1313,7 +1313,7 @@
   },
   "phase10-qualification": {
    "script": "native/run-phase10-qualification-tests.sh",
-   "scriptSha256": "4dd1e6c73038ea90570c89fb0795df116b6ea7d18f4ca5286eff3820e87f1050",
+   "scriptSha256": "9e8523d4561f6a02ba8fcee26eb73fef203d75abd48e5318af9849679f72c57c",
    "testSources": [
     {
      "path": "native/Phase10QualificationTests",
