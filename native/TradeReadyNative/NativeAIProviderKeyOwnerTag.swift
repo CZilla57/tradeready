@@ -13,6 +13,9 @@ import Foundation
 // launch migration copied before any owner was verified) or another owner's
 // item reads as absent until the owner saves a key again.
 //
+// The provider selection (`aiProvider`, spec §3.2) is stored the same way:
+// its item's `key` field holds the provider's raw value, or empty for None.
+//
 // The tag uses the widget owner stamp's derivation (`NativeWidgetOwnerTag`:
 // lowercase hex SHA-256 of a versioned prefix plus the binding) with its own
 // prefix, over the verified account binding (an HMAC of the user id under a
@@ -38,12 +41,21 @@ enum NativeAIProviderKeyOwnerTag {
     /// The key in `data` when it is a tagged item saved by `binding`. Nil for
     /// no item, no owner, an untagged or malformed item, or another owner's.
     static func open(_ data: Data?, binding: String?) -> String? {
+        guard let value = openValue(data, binding: binding) else { return nil }
+        return NativeAIProviderKeyPolicy.storedKey(from: Data(value.utf8))
+    }
+
+    /// The stored text in `data` when it is a tagged item saved by `binding`,
+    /// including an empty one (the provider selection's explicit None). Nil
+    /// for no item, no owner, an untagged or malformed item, or another
+    /// owner's. A key read goes through `open`, which also treats empty as nil.
+    static func openValue(_ data: Data?, binding: String?) -> String? {
         guard let data, let binding, !binding.isEmpty,
               let item = try? JSONDecoder().decode(Item.self, from: data),
               item.schemaVersion == schemaVersion,
               item.ownerTag == make(binding: binding)
         else { return nil }
-        return NativeAIProviderKeyPolicy.storedKey(from: Data(item.key.utf8))
+        return item.key
     }
 
     private struct Item: Codable {
