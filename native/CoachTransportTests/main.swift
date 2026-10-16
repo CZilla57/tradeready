@@ -920,6 +920,15 @@ Task {
 }
 group.wait()
 
+// Spec §6.1 / D3: reply captions name the tier that answered; the backend has none.
+func testReplyCaptions() {
+    expectEqual(NativeCoachReplyCaption.text(for: .onDevice), "Answered on this device", "caption: on-device")
+    expectEqual(NativeCoachReplyCaption.text(for: .ownKey(.openai)), "via \(NativeAIProvider.openai.displayName)", "caption: own key names the provider")
+    expectEqual(NativeCoachReplyCaption.text(for: .backend), nil, "caption: backend has none")
+    expectEqual(NativeCoachReplyCaption.text(for: nil), nil, "caption: error bubble has none")
+}
+testReplyCaptions()
+
 if failures == 0 {
     print("CoachTransportTests: all checks passed")
 } else {

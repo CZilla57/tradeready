@@ -20,6 +20,23 @@ struct NativeCoachTranscriptMessage: Identifiable, Equatable {
     var role: Role
     var text: String
     var isError: Bool = false
+    /// Which tier produced this reply (§6.1). In memory only: the struct is
+    /// not `Codable` and is never persisted or sent to the transport.
+    var answeredBy: NativeCoachAnsweredBy? = nil
+}
+
+/// Reply caption under an assistant bubble (design §6.1, decision D3).
+/// On-device replies say so, own-key replies name the provider, and backend
+/// replies (and any message without a route, such as error bubbles) get none.
+/// The caption is display-only: it never enters the copied text.
+enum NativeCoachReplyCaption {
+    static func text(for answeredBy: NativeCoachAnsweredBy?) -> String? {
+        switch answeredBy {
+        case .onDevice: return "Answered on this device"
+        case .ownKey(let provider): return "via \(provider.displayName)"
+        case .backend, nil: return nil
+        }
+    }
 }
 
 /// RN's `TextInput maxLength={2000}` on the composer — the only input-length

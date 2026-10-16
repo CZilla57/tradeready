@@ -67,22 +67,36 @@ struct NativeCoachMessageBubble: View {
 
     private var isUser: Bool { message.role == .user }
     private var displayText: String { NativeCoachTranscriptDisplay.displayText(for: message) }
+    /// Reply caption (§6.1). Assistant bubbles only; the copy action never sees it.
+    private var caption: String? {
+        isUser ? nil : NativeCoachReplyCaption.text(for: message.answeredBy)
+    }
 
     var body: some View {
         HStack {
             if isUser { Spacer(minLength: 42) }
-            Text(displayText)
-                .textSelection(.enabled)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(bubbleColor, in: RoundedRectangle(cornerRadius: 18))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18)
-                        .strokeBorder(message.isError ? Color.tradeDangerText.opacity(0.5) : .clear)
-                )
-                .onLongPressGesture(minimumDuration: 0.3) { onCopy(displayText) }
-                .accessibilityLabel(displayText)
-                .accessibilityHint("Long press to copy this message")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(displayText)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(bubbleColor, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18)
+                            .strokeBorder(message.isError ? Color.tradeDangerText.opacity(0.5) : .clear)
+                    )
+                    .onLongPressGesture(minimumDuration: 0.3) { onCopy(displayText) }
+                    // The caption is spoken as part of the message, not as a separate element.
+                    .accessibilityLabel(caption.map { "\(displayText). \($0)" } ?? displayText)
+                    .accessibilityHint("Long press to copy this message")
+                if let caption {
+                    Text(caption)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .accessibilityHidden(true)
+                }
+            }
             if !isUser { Spacer(minLength: 42) }
         }
     }

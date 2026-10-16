@@ -9,6 +9,8 @@ swiftc \
   -module-cache-path "$MODULE_CACHE" \
   "$ROOT_DIR/native/TradeReadyNative/NativeAIProvider.swift" \
   "$ROOT_DIR/native/TradeReadyNative/NativeCoachTransport.swift" \
+  "$ROOT_DIR/native/TradeReadyNative/Domain/NativeCoachTranscript.swift" \
+  "$ROOT_DIR/native/TradeReadyNative/Domain/NativeChatMarkdown.swift" \
   "$ROOT_DIR/native/CoachTransportTests/main.swift" \
   -o "$OUTPUT_PATH"
 
