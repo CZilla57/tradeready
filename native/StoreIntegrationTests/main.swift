@@ -5736,7 +5736,7 @@ struct StoreIntegrationTests {
             let groqKey = "gsk_" + String(repeating: "Zq7-", count: 10)
             func makeCoachStore(
                 _ tag: String, onDevice: CoachFakeOnDevice?, loader: CoachRouteTestLoader,
-                recorder: RecordingAnalytics, keychain: HostInMemoryKeychain,
+                recorder: RecordingAnalytics, keychain: any NativeSecureKeyValueBacking,
                 backendURL: URL? = URL(string: "https://backend.invalid"),
                 consent: Bool = true,
                 advisory: (any NativeAdvisoryAITransport)? = nil
@@ -6430,6 +6430,66 @@ struct StoreIntegrationTests {
                            "consent owner: no verified owner → grants and withdrawals are refused")
                     expect(consentEvents(recorder).count == eventsBefore && !store.isAIConsentGranted(.tradeReadyAI),
                            "consent owner: nothing emitted, and consent reads as not granted")
+                }
+
+                // Security finding 1: an unreadable consent record fails closed.
+                // Withdraw and Remove all clear the item instead of reporting
+                // success without deleting, so it cannot come back readable.
+                for (faultName, applyFault) in [
+                    ("read error", { (k: ConsentFaultKeychain) in k.failReadKeys = ["aiConsent"] }),
+                    ("corrupt bytes", { (k: ConsentFaultKeychain) in try? k.upsert(Data("not a tagged item".utf8), key: "aiConsent") }),
+                ] as [(String, (ConsentFaultKeychain) -> Void)] {
+                    for useRemoveAll in [false, true] {
+                        let label = "consent fail-closed (\(faultName), \(useRemoveAll ? "Remove all" : "Withdraw"))"
+                        let keychain = ConsentFaultKeychain()
+                        let store = try makeCoachStore("consent-failclosed", onDevice: CoachFakeOnDevice(), loader: CoachRouteTestLoader(),
+                                                        recorder: RecordingAnalytics(), keychain: keychain, consent: false)
+                        expect(store.grantAIConsent(.tradeReadyAI, surface: .coach)
+                               && store.grantAIConsent(.ownKey(.openai), surface: .coach), "\(label): two grants")
+                        if useRemoveAll { _ = store.setAIProviderKey(.openai, entry: openaiKey) }
+                        applyFault(keychain)
+                        expect(!store.isAIConsentGranted(.tradeReadyAI), "\(label): an unreadable record reads as not granted")
+                        let ok = useRemoveAll ? store.removeAllAIProviderKeys() : store.withdrawAIConsent(.tradeReadyAI)
+                        // The remove is verified by a read-back: with the read still
+                        // failing it cannot be confirmed (reported false, never a
+                        // silent success), though the item is gone.
+                        expect(ok == (faultName != "read error"), "\(label): reports the verified result (\(ok))")
+                        keychain.failReadKeys = []
+                        expect(((try? keychain.read(key: "aiConsent")) ?? nil) == nil, "\(label): the consent item was deleted")
+                        expect(store.aiConsentGrants.isEmpty && !store.isAIConsentGranted(.tradeReadyAI)
+                               && !store.isAIConsentGranted(.ownKey(.openai)),
+                               "\(label): later reads show no grant")
+                    }
+                }
+
+                // Security finding 2: a withdrawal during on-device generation
+                // must stop the backend fallback (consent is re-read at fallback time).
+                do {
+                    let fake = CoachFakeOnDevice()
+                    fake.error = NativeOnDeviceCoachError.doesNotFit
+                    let loader = CoachRouteTestLoader()
+                    let recorder = RecordingAnalytics()
+                    let store = try makeCoachStore("consent-midgen", onDevice: fake, loader: loader, recorder: recorder,
+                                                    keychain: HostInMemoryKeychain())
+                    fake.duringRespond = { await MainActor.run { _ = store.withdrawAIConsent(.tradeReadyAI) } }
+                    do {
+                        _ = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                        expect(false, "consent mid-generation: a withdrawal during generation blocks the fallback")
+                    } catch let error as NativeCoachTransportError {
+                        expect(error == .consentRequired(.tradeReadyAI), "consent mid-generation: consentRequired(TradeReady AI)")
+                    } catch {
+                        expect(false, "consent mid-generation: wrong error \(error)")
+                    }
+                    expect(fake.calls == 1, "consent mid-generation: the on-device model ran")
+                    expect(loader.hosts.isEmpty, "consent mid-generation: zero backend requests")
+                    expect(events(recorder, "ai_chat_backend_used").isEmpty, "consent mid-generation: no ai_chat_backend_used")
+                    expect(!store.isAIConsentGranted(.tradeReadyAI), "consent mid-generation: the grant stays withdrawn")
+                    // Control: still allowed at fallback time -> the fallback runs.
+                    fake.duringRespond = nil
+                    expect(store.grantAIConsent(.tradeReadyAI, surface: .coachFallback), "consent mid-generation: Allow again")
+                    let ok = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                    expect(ok.answeredBy == .backend && loader.hosts == ["backend.invalid"],
+                           "consent mid-generation: with consent in place the fallback still runs")
                 }
 
                 // Signed out (no verified owner): a grant could never succeed,
@@ -7495,6 +7555,18 @@ private final class StoreTestAutopayService: NativeAutopayServing, @unchecked Se
 /// task 10.13's `AppStore.sendCoachTurn` wiring tests inject this in
 /// place of the live `URLSession` loader (same shape as 10.10's
 /// `CoachTransportTests.FakeLoader`).
+/// An in-memory Keychain whose reads of chosen accounts can be made to throw.
+private final class ConsentFaultKeychain: NativeSecureKeyValueBacking, @unchecked Sendable {
+    private let inner = HostInMemoryKeychain()
+    var failReadKeys: Set<String> = []
+    func upsert(_ value: Data, key: String) throws { try inner.upsert(value, key: key) }
+    func read(key: String) throws -> Data? {
+        if failReadKeys.contains(key) { throw NativeSecureSettingsStoreError.writeFailed(key: key, status: -25308) }
+        return try inner.read(key: key)
+    }
+    func remove(key: String) throws { try inner.remove(key: key) }
+}
+
 /// Coach spec 2026-10-16: a fake on-device tier (never FoundationModels).
 private final class CoachFakeOnDevice: NativeOnDeviceCoachGenerating, @unchecked Sendable {
     var isAvailable = true

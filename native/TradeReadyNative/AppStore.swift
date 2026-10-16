@@ -13411,8 +13411,15 @@ extension AppStore {
         defer { objectWillChange.send() }
         var succeeded = true
         do { try secureSettingsStore.clearAllAIProviderKeys() } catch { succeeded = false }
-        let record = secureSettingsStore.readAIConsent(ownerBinding: ownerBinding)
-        if record != nil {
+        // An unreadable record fails closed: it cannot be told apart from one
+        // holding own-key grants, so it is cleared (the TradeReady AI grant,
+        // if it was there, is lost and must be re-granted).
+        switch secureSettingsStore.readAIConsentState(ownerBinding: ownerBinding) {
+        case .absent:
+            break
+        case .unreadable:
+            do { try secureSettingsStore.clearAIConsent() } catch { succeeded = false }
+        case .record(let record):
             do {
                 if let remaining = NativeAIConsent.clearingOwnKeyGrants(from: record) {
                     if remaining != record { try secureSettingsStore.saveAIConsent(remaining, ownerBinding: ownerBinding) }
@@ -13552,7 +13559,21 @@ extension AppStore {
     @discardableResult
     func withdrawAIConsent(_ recipient: NativeAIRecipient) -> Bool {
         guard canChangeAIProviderKeys, let ownerBinding = verifiedAccountBinding else { return false }
-        let record = secureSettingsStore.readAIConsent(ownerBinding: ownerBinding)
+        let record: NativeAIConsentRecord?
+        switch secureSettingsStore.readAIConsentState(ownerBinding: ownerBinding) {
+        case .absent:
+            record = nil
+        case .record(let stored):
+            record = stored
+        case .unreadable:
+            // Fail closed (§2.3): a record that cannot be read could come back
+            // readable later, so withdraw everything rather than report
+            // success without deleting.
+            defer { objectWillChange.send() }
+            do { try secureSettingsStore.clearAIConsent() } catch { return false }
+            emitAnalytics(.aiConsentWithdrawn(recipient: recipient.storageID))
+            return true
+        }
         guard NativeAIConsent.isGranted(recipient, in: record) else { return true }
         defer { objectWillChange.send() }
         do {
@@ -14323,8 +14344,8 @@ extension AppStore {
     /// Consent spec 2026-10-16 §4.1/§4.2: a route whose recipient the owner
     /// has not allowed throws `consentRequired(recipient)` before
     /// `ai_chat_sent` and before any request (the second line behind
-    /// `coachConsentNeeded`). An on-device route passes `backendAllowed` (the
-    /// TradeReady AI grant) to the transport; when its fallback is refused for
+    /// `coachConsentNeeded`). An on-device route passes `backendAllowed` (a closure
+    /// re-reading the TradeReady AI grant at fallback time) to the transport; when its fallback is refused for
     /// lack of consent the conversation is marked sticky (on-device already
     /// failed for it) and `consentRequired` is rethrown unchanged, so the
     /// retry after Allow goes straight to the backend.
@@ -14340,7 +14361,6 @@ extension AppStore {
             throw NativeCoachTransportError.consentRequired(recipient)
         }
         let hasConsentOwner = aiConsentOwnerBinding != nil
-        let backendAllowed = !hasConsentOwner || isAIConsentGranted(.tradeReadyAI)
         emitAnalytics(.aiChatSent(
             sourceIsInsightPrefill ? .insightPrefill : .organic,
             provider: NativeCoachProvider(route: route).analyticsName
@@ -14379,7 +14399,14 @@ extension AppStore {
                     guard let self else { return false }
                     return await MainActor.run { self.coachReplyStillValid(ticket) }
                 },
-                backendAllowed: backendAllowed
+                // Finding 2: re-read at fallback time, so a withdrawal during
+                // on-device generation is honoured.
+                backendAllowed: { [weak self] in
+                    guard let self else { return false }
+                    return await MainActor.run {
+                        self.aiConsentOwnerBinding == nil || self.isAIConsentGranted(.tradeReadyAI)
+                    }
+                }
             )
         } catch NativeCoachTransportError.consentRequired(let recipient) {
             // §4.2: on-device failed and TradeReady AI is not allowed, so no

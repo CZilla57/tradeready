@@ -118,10 +118,24 @@ extension NativeKeychainSecureSettingsStore {
     /// corrupt, untagged or another owner's. A record of another version is
     /// returned as stored; `NativeAIConsent.isGranted` reads it as no consent.
     func readAIConsent(ownerBinding: String?) -> NativeAIConsentRecord? {
-        guard let text = NativeAIProviderKeyOwnerTag.openValue(
-            try? backend.read(key: Self.aiConsentAccount), binding: ownerBinding
-        ) else { return nil }
-        return try? JSONDecoder().decode(NativeAIConsentRecord.self, from: Data(text.utf8))
+        if case .record(let record) = readAIConsentState(ownerBinding: ownerBinding) { return record }
+        return nil
+    }
+
+    /// Like `readAIConsent`, but tells "nothing stored" from "something is
+    /// stored that this owner cannot read" so a withdrawal can fail closed
+    /// (consent spec §2.3). `.absent`: no item (or no verified owner).
+    /// `.unreadable`: the Keychain read threw, or an item exists that is
+    /// corrupt, untagged, malformed, another owner's, or has undecodable JSON.
+    func readAIConsentState(ownerBinding: String?) -> NativeAIConsentReadState {
+        guard let ownerBinding, !ownerBinding.isEmpty else { return .absent }
+        let data: Data?
+        do { data = try backend.read(key: Self.aiConsentAccount) } catch { return .unreadable }
+        guard let data else { return .absent }
+        guard let text = NativeAIProviderKeyOwnerTag.openValue(data, binding: ownerBinding),
+              let record = try? JSONDecoder().decode(NativeAIConsentRecord.self, from: Data(text.utf8))
+        else { return .unreadable }
+        return .record(record)
     }
 
     /// A verified upsert of `record` (JSON, sealed with its owner's tag).
@@ -146,4 +160,12 @@ extension NativeKeychainSecureSettingsStore {
             throw NativeSecureSettingsStoreError.verificationFailed(key: account)
         }
     }
+}
+
+/// What the Keychain holds for an owner's consent record (consent spec §2.3).
+/// `.unreadable` is distinct from `.absent` so withdrawal fails closed.
+enum NativeAIConsentReadState: Equatable {
+    case absent
+    case record(NativeAIConsentRecord)
+    case unreadable
 }

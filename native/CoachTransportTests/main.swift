@@ -948,7 +948,7 @@ private func testBackendAllowedGuardsFallback() async {
         let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake, onDeviceTimeout: .milliseconds(80))
         do {
             _ = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: "SYS", sessionBytes: session,
-                                                backendAllowed: false)
+                                                backendAllowed: { false })
             failures += 1; print("FAIL: \(name): backendAllowed false should throw")
         } catch let error as NativeCoachTransportError {
             expectEqual(error, .consentRequired(.tradeReadyAI), "\(name): consentRequired(.tradeReadyAI)")
@@ -963,7 +963,7 @@ private func testBackendAllowedGuardsFallback() async {
         let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: generator)
         do {
             _ = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
-                                                backendAllowed: false)
+                                                backendAllowed: { false })
             failures += 1; print("FAIL: \(name) generator: backendAllowed false should throw")
         } catch let error as NativeCoachTransportError {
             expectEqual(error, .consentRequired(.tradeReadyAI), "\(name) generator: consentRequired(.tradeReadyAI)")
@@ -977,7 +977,7 @@ private func testBackendAllowedGuardsFallback() async {
         let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: FakeOnDevice(mode))
         do {
             _ = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
-                                                shouldContinue: { false }, backendAllowed: false)
+                                                shouldContinue: { false }, backendAllowed: { false })
             failures += 1; print("FAIL: shouldContinue false + backendAllowed false should throw")
         } catch is CancellationError {
         } catch { failures += 1; print("FAIL: shouldContinue false + backendAllowed false threw \(error), not CancellationError") }
@@ -989,7 +989,7 @@ private func testBackendAllowedGuardsFallback() async {
     let okTransport = NativeCoachTransport(backendBaseURL: backendURL, loader: okLoader, onDevice: ok)
     do {
         let reply = try await okTransport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
-                                                      backendAllowed: false)
+                                                      backendAllowed: { false })
         expectEqual(reply, NativeCoachReply(text: "fine", answeredBy: .onDevice, fallback: nil), "on-device success with backendAllowed false: normal reply")
     } catch { failures += 1; print("FAIL: on-device success with backendAllowed false threw \(error)") }
     expectEqual(okLoader.requestCount, 0, "on-device success with backendAllowed false: zero requests")
@@ -1002,7 +1002,7 @@ private func testBackendAllowedGuardsFallback() async {
         let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: FakeOnDevice(.reply("device")))
         do {
             let reply = try await transport.sendMessage(route: .ownKey(provider, apiKey: "k"), messages: messages(1), systemPrompt: nil, sessionBytes: session,
-                                                        backendAllowed: false)
+                                                        backendAllowed: { false })
             expectEqual(reply, NativeCoachReply(text: "own reply", answeredBy: .ownKey(provider), fallback: nil), "\(provider.rawValue): ownKey ignores backendAllowed false")
         } catch { failures += 1; print("FAIL: \(provider.rawValue): ownKey with backendAllowed false threw \(error)") }
         expectEqual(loader.requestCount, 1, "\(provider.rawValue): ownKey with backendAllowed false: one request")
@@ -1013,17 +1013,53 @@ private func testBackendAllowedGuardsFallback() async {
         let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: FakeOnDevice(.reply("device")))
         do {
             let reply = try await transport.sendMessage(route: .backend(reason), messages: messages(1), systemPrompt: nil, sessionBytes: session,
-                                                        backendAllowed: false)
+                                                        backendAllowed: { false })
             expectEqual(reply, NativeCoachReply(text: "Backend reply", answeredBy: .backend, fallback: nil), "backend(\(reason.rawValue)) ignores backendAllowed false")
         } catch { failures += 1; print("FAIL: backend(\(reason.rawValue)) with backendAllowed false threw \(error)") }
         expectEqual(loader.requestCount, 1, "backend(\(reason.rawValue)) with backendAllowed false: one request")
+    }
+    // Consent withdrawn WHILE the on-device model runs: `backendAllowed` is
+    // evaluated at fallback time, not snapshotted at turn start.
+    final class ConsentBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = true
+        private var asked = 0
+        func set(_ v: Bool) { lock.lock(); value = v; lock.unlock() }
+        func ask() -> Bool { lock.lock(); defer { lock.unlock() }; asked += 1; return value }
+        var askCount: Int { lock.lock(); defer { lock.unlock() }; return asked }
+    }
+    for (name, mode) in [("hang (cancellable)", FakeOnDevice.Mode.hangCancellable), ("hang (ignores cancellation)", .hangIgnoringCancellation)] {
+        let box = ConsentBox()
+        let loader = backendLoader()
+        let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: FakeOnDevice(mode), onDeviceTimeout: .milliseconds(150))
+        let flip = Task { try? await Task.sleep(nanoseconds: 30_000_000); box.set(false) }
+        do {
+            _ = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
+                                                backendAllowed: { box.ask() })
+            failures += 1; print("FAIL: \(name): consent withdrawn during generation should throw")
+        } catch let error as NativeCoachTransportError {
+            expectEqual(error, .consentRequired(.tradeReadyAI), "\(name): withdrawn mid-generation -> consentRequired(.tradeReadyAI)")
+        } catch { failures += 1; print("FAIL: \(name): threw \(error), not consentRequired") }
+        _ = await flip.value
+        expectEqual(loader.requestCount, 0, "\(name): withdrawn mid-generation makes no backend request")
+        expectEqual(box.askCount, 1, "\(name): consent is asked once, at fallback time")
+    }
+    // Still granted at fallback time: falls back as before.
+    do {
+        let box = ConsentBox()
+        let loader = backendLoader()
+        let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: FakeOnDevice(.throwing(NativeOnDeviceCoachError.doesNotFit)))
+        let reply = try? await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
+                                                     backendAllowed: { box.ask() })
+        expectEqual(reply?.answeredBy, .backend, "closure true at fallback time: falls back")
+        expectEqual(loader.requestCount, 1, "closure true at fallback time: one backend request")
     }
     // The default (true) still falls back; the error has a message.
     let fake = FakeOnDevice(.throwing(NativeOnDeviceCoachError.doesNotFit))
     let loader = backendLoader()
     let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
     let reply = try? await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
-                                                 backendAllowed: true)
+                                                 backendAllowed: { true })
     expectEqual(reply?.answeredBy, .backend, "backendAllowed true: falls back as before")
     expectEqual(loader.requestCount, 1, "backendAllowed true: one backend request")
     expectEqual(NativeCoachTransportError.consentRequired(.tradeReadyAI).message, "Permission needed to send this to TradeReady AI.", "consentRequired message")
