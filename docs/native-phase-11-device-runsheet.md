@@ -171,6 +171,12 @@ either builds it, decides it, or records a dated waiver.
 | AI-18 | §9.3 | Tap "New chat" while an on-device generation is running | The generation stops and no backend call is made | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
 | AI-19 | §9.3, §5.3 | Trigger the hang guard on an on-device generation and time it | The on-device attempt is abandoned at the guard time and the backend answers; record the measured guard time | REL, oldest eligible physical device (the Simulator cannot prove timing) | [ ] |
 | AI-20 | §9.3, §4.3 | Quality check: run the §4.3 prompts plus about 10 free-form owner questions on-device and on the backend | Both answers are recorded for every prompt; the recorded set is the evidence for tuning the complexity gate (spec §11) | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
+| AI-21 | consent §3.1, §4.1 | With no key set, send the first coach question | The consent sheet shows before anything is sent; Not now sends nothing and the typed text stays in the composer | Simulator | [ ] |
+| AI-22 | consent §3.1, §4.1 | On the consent sheet, tap Allow | The question is answered | Simulator | [ ] |
+| AI-23 | consent §3.2 | Select DeepSeek in the provider picker with a DeepSeek key saved, then send a coach question | The sheet names DeepSeek and shows the China data-location notice | Simulator | [ ] |
+| AI-24 | consent §4.3 | Scan a receipt with no consent for TradeReady AI | The sheet lists the receipt photo as data that would be sent | Simulator | [ ] |
+| AI-25 | consent §4.4 | Withdraw consent in Settings › AI Assistant, then use the coach again | The next use asks again before sending | Simulator | [ ] |
+| AI-26 | consent §3.1 | Set the largest Dynamic Type size, then open the consent sheet | The sheet scrolls, and the Allow and Not now buttons stay reachable | Simulator | [ ] |
 
 ## Accessibility (11.10a, 11.10b)
 

@@ -169,6 +169,9 @@ struct AnalyticsEventTests {
         .aiChatBackendUsed(reason: "unavailable", detail: nil),
         .aiChatBackendUsed(reason: "complex", detail: "pricing"),
         .aiChatBackendUsed(reason: "on_device_failed", detail: "timeout"),
+        .aiConsentDecided(recipient: "tradeready_ai", decision: "allowed", surface: "coach"),
+        .aiConsentDecided(recipient: "deepseek", decision: "declined", surface: "receipt"),
+        .aiConsentWithdrawn(recipient: "anthropic"),
         .aiProviderSelected("none"),
         .aiProviderSelected("kimi"),
         // Phase 23 (open API §9): scope count only.
@@ -257,8 +260,9 @@ struct AnalyticsEventTests {
             return
         }
         // 56: Phase 23 adds api_key_created and api_key_revoked; the coach
-        // own-key work adds ai_chat_backend_used and ai_provider_selected.
-        expectEqual(catalog.events.count, 56, "catalog: 56 events")
+        // own-key work adds ai_chat_backend_used and ai_provider_selected; the
+        // AI consent adds ai_consent_decided and ai_consent_withdrawn (58).
+        expectEqual(catalog.events.count, 58, "catalog: 58 events")
         expectEqual(Set(everyEvent.map(\.name)), Set(catalog.events.keys),
                     "catalog: a typed constructor exists for every event name, and no other name")
 

@@ -174,8 +174,9 @@ struct AnalyticsTransportTests {
         }
         expectEqual(catalog.catalogVersion, 1, "catalog: version 1")
         // 54: Phase 23 adds api_key_created and api_key_revoked. 56: the coach
-        // adds ai_chat_backend_used and ai_provider_selected (native-only).
-        expectEqual(catalog.events.count, 56, "catalog: 56 events")
+        // adds ai_chat_backend_used and ai_provider_selected (native-only). 58:
+        // the AI consent adds ai_consent_decided and ai_consent_withdrawn.
+        expectEqual(catalog.events.count, 58, "catalog: 58 events")
         expectEqual(catalog.events["invoice_created"]?.count, 3, "catalog: invoice_created has three variants")
         expectEqual(catalog.events["job_created"]?.first?["duplicated"],
                     .init(type: .trueLiteral, isOptional: true), "catalog: `duplicated?: true` is an optional literal")

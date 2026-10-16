@@ -104,6 +104,8 @@ enum NativeAnalyticsCatalogFixture {
   "events": {
     "ai_chat_backend_used": [{"reason": "unavailable|complex|sticky|on_device_failed", "detail?": "pricing|tax|math|length|multiPart|depth|context|guardrail|timeout|empty|other"}],
     "ai_chat_sent": [{"source": "insight_prefill|organic", "provider": "anthropic|openai|xai|deepseek|kimi|groq|openrouter|on_device|backend"}],
+    "ai_consent_decided": [{"recipient": "tradeready_ai|anthropic|openai|xai|deepseek|kimi|groq|openrouter", "decision": "allowed|declined", "surface": "coach|coach_fallback|campaign|receipt|pricebook"}],
+    "ai_consent_withdrawn": [{"recipient": "tradeready_ai|anthropic|openai|xai|deepseek|kimi|groq|openrouter"}],
     "ai_provider_selected": [{"provider": "anthropic|openai|xai|deepseek|kimi|groq|openrouter|none"}],
     "api_key_created": [{"scopeCount": "number"}],
     "api_key_revoked": [{"scopeCount": "number"}],
