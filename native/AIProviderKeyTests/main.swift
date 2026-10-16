@@ -292,6 +292,23 @@ func testCopy() {
     }
 }
 
+func testPickerAndPrivacyCopy() {
+    typealias P = NativeAIProviderKeyPolicy
+    expectEqual(P.providerOptionLabel(.openai, keySaved: true), "OpenAI (ChatGPT) — Key saved", "picker option shows Key saved")
+    expectEqual(P.providerOptionLabel(.openai, keySaved: false), "OpenAI (ChatGPT)", "picker option without a key is the display name")
+    for provider in NativeAIProvider.allCases {
+        expect(P.providerOptionLabel(provider, keySaved: true).hasPrefix(provider.displayName), "\(provider.rawValue) option leads with its display name")
+        let own = P.privacyText(for: .ownProvider(provider))
+        expect(own.contains("sent to \(provider.displayName) under your own account with them, and their terms and data-handling policies apply."),
+               "\(provider.rawValue) privacy copy names the provider (§6.2)")
+        expect(!own.contains("TradeReady AI"), "\(provider.rawValue) privacy copy does not mention the backend")
+    }
+    expect(P.privacyText(for: .onDevice).hasPrefix("Simple requests are answered on your iPhone and your business summary stays on it."), "on-device privacy copy (§6.2)")
+    expect(P.privacyText(for: .onDevice).contains("sent to TradeReady AI with the same summary."), "on-device copy says what leaves the device")
+    expect(P.privacyText(for: .backend).hasSuffix("It is sent to the provider above."), "backend privacy copy is unchanged")
+    expectEqual(P.credentialsNeverInBusinessFileNote, "Secure provider credentials are never written to the local business-data file.", "credentials note kept")
+}
+
 func testTrimAndValidation() {
     typealias P = NativeAIProviderKeyPolicy
     expectEqual(P.normalized("  \n\t\(anthropicKey) \n"), anthropicKey, "entry is trimmed of whitespace and newlines")
@@ -1948,6 +1965,7 @@ struct AIProviderKeyTests {
         testOwnerWipe()
         testProviderValidation()
         testPerProviderKeyStore()
+        testPickerAndPrivacyCopy()
         testProviderSelection()
         testRemoveAll()
         testWipeListAgreement()
