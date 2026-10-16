@@ -87,7 +87,7 @@
    "testSources": [
     {
      "path": "native/AIProviderKeyTests",
-     "sha256": "d0685c67927610101cf4e2feb56c9ca4a9338254ee4cf50691430e9300345b7f"
+     "sha256": "de9e98f5713e56fce14787bde96b0449de977ad960f613e0228adaa7f80dc7e8"
     }
    ],
    "fixtures": []
@@ -495,7 +495,7 @@
    "testSources": [
     {
      "path": "native/CoachTransportTests",
-     "sha256": "f4b4098e538afa3923ab24d3ac1eb24ca64207fb7b855ab73be0036e84d54c3d"
+     "sha256": "08e744df50463c4c12a25b97ec17b78d9cc4fe6c9187f03b17f98aa27ed55ef4"
     }
    ],
    "fixtures": []
@@ -1077,7 +1077,7 @@
    "testSources": [
     {
      "path": "native/LegacyMigrationRetentionTests",
-     "sha256": "92274aebd1c0a72627b7dd27e4bc26113d172ccfb2878d666faa5deb4cb1786b"
+     "sha256": "fb6c4ddf76e1c21895a6c38ca25ee9dc6d2bcab8fcae203ec3604ef673098df7"
     }
    ],
    "fixtures": []
@@ -1748,7 +1748,7 @@
    "testSources": [
     {
      "path": "native/StoreIntegrationTests",
-     "sha256": "8a3e5caf7edc4fdcbf71b7228e27a1cca936a94db7939e74e07b5e3b18bc9294"
+     "sha256": "deb64963b8ff406882bbbfbe66003c2a6716bec700b219530b7d415acb84004f"
     },
     {
      "path": "native/CanonicalTests",
