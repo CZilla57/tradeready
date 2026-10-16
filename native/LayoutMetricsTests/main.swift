@@ -463,6 +463,8 @@ let scrollRootInventory: [String: Int] = [
     // Phase 26: Settings › Calendar sync and its first-enable explainer sheet.
     "NativeCalendarSyncSettingsView.swift|NativeCalendarSyncSettingsView|Form": 1,
     "NativeCalendarSyncSettingsView.swift|NativeCalendarChecksExplainer|ScrollView": 1,
+    // AI data-sharing consent sheet (spec 2026-10-16 §3).
+    "NativeAIConsentSheet.swift|NativeAIConsentSheet|ScrollView": 1,
     // Phase 23: Settings › API access, its create and reveal sheets, and the
     // recent-activity list.
     "NativeAPIAccessView.swift|NativeAPIAccessScreen|List": 1,
