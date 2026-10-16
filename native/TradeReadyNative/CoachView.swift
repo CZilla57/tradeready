@@ -38,9 +38,24 @@ struct CoachView: View {
     /// check on some paths (e.g. cooperative cancellation not observed
     /// until after the network call already returned).
     @State private var activeSendTask: Task<Void, Never>?
+    /// AI data-sharing consent (spec 2026-10-16 §4.1, §7): the send that is
+    /// waiting on the consent sheet. Nil when no sheet is up.
+    @State private var pendingConsent: PendingConsent?
+
+    /// One consent prompt: what to ask, which text to send on Allow, whether
+    /// that send is insight-originated, and the conversation ticket it was
+    /// raised under (a changed ticket means "New chat" or an owner change).
+    private struct PendingConsent: Identifiable {
+        let id = UUID()
+        let recipient: NativeAIRecipient
+        let feature: NativeAIFeature
+        let text: String
+        let sourceIsInsightPrefill: Bool
+        let ticket: NativeCoachConversationTicket
+    }
 
     /// Task 11.11 fix round 1: anything this screen presents over itself.
-    private var isPresentingAnything: Bool { copiedAlertText != nil }
+    private var isPresentingAnything: Bool { copiedAlertText != nil || pendingConsent != nil }
 
     /// ⌘N (new chat) never fires under the Copied alert.
     private var newShortcut: KeyboardShortcut? {
@@ -78,6 +93,7 @@ struct CoachView: View {
                         guard !isPresentingAnything else { return }
                         activeSendTask?.cancel()
                         activeSendTask = nil
+                        pendingConsent = nil
                         store.bumpCoachConversationGeneration()
                         messages = []
                         sending = false
@@ -88,6 +104,18 @@ struct CoachView: View {
             }
             .onAppear { consumePrefillIfNeeded() }
             .onChange(of: store.pendingCoachPrefill) { _, _ in consumePrefillIfNeeded() }
+            // Spec §7: "New chat", sign-out and account switches all bump the
+            // generation; the consent sheet closes with no grant and the
+            // stashed text goes with it.
+            .onChange(of: store.coachConversationGeneration) { _, _ in pendingConsent = nil }
+            .sheet(item: $pendingConsent) { pending in
+                NativeAIConsentSheet(
+                    recipient: pending.recipient,
+                    feature: pending.feature,
+                    onAllow: { allowConsent(pending) },
+                    onNotNow: { declineConsent(pending) }
+                )
+            }
             .alert("Copied", isPresented: Binding(
                 get: { copiedAlertText != nil },
                 set: { if !$0 { copiedAlertText = nil } }
@@ -191,17 +219,45 @@ struct CoachView: View {
         prefillIsInsightOriginated = true
     }
 
-    private func send(override: String? = nil) {
+    /// Allow: record the grant, then send the stashed text unchanged. A
+    /// refused grant (false) just closes the sheet; the text stays put.
+    private func allowConsent(_ pending: PendingConsent) {
+        pendingConsent = nil
+        guard store.coachReplyStillValid(pending.ticket) else { return }
+        guard store.grantAIConsent(pending.recipient, surface: pending.feature) else { return }
+        send(override: pending.text, insightOrigin: pending.sourceIsInsightPrefill)
+    }
+
+    /// Not now: record the decline, leave the text in the composer.
+    private func declineConsent(_ pending: PendingConsent) {
+        pendingConsent = nil
+        store.declineAIConsent(pending.recipient, surface: pending.feature)
+    }
+
+    private func send(override: String? = nil, insightOrigin: Bool? = nil) {
         let text = NativeCoachInputLimit.clamp((override ?? input).trimmingCharacters(in: .whitespacesAndNewlines))
         guard !text.isEmpty, !sending else { return }
 
-        let sourceIsInsightPrefill = prefillIsInsightOriginated
-        prefillIsInsightOriginated = false
-        input = ""
+        let sourceIsInsightPrefill = insightOrigin ?? prefillIsInsightOriginated
 
         let userMessage = NativeCoachTranscriptMessage(id: UUID().uuidString, role: .user, text: text)
         var history = messages
         history.append(userMessage)
+
+        // Consent spec §4.1: ask before anything changes. No tracking, no
+        // appended message, no `sending`; the composer keeps the text.
+        let wireHistory = history.map { NativeCoachMessage(role: $0.role == .user ? .user : .assistant, text: $0.text) }
+        if let recipient = store.coachConsentNeeded(history: wireHistory) {
+            if input.isEmpty { input = text }
+            pendingConsent = PendingConsent(
+                recipient: recipient, feature: .coach, text: text,
+                sourceIsInsightPrefill: sourceIsInsightPrefill, ticket: store.coachConversationTicket()
+            )
+            return
+        }
+
+        prefillIsInsightOriginated = false
+        input = ""
         messages = history
         sending = true
 
@@ -217,13 +273,27 @@ struct CoachView: View {
             let outcome: NativeCoachTranscriptMessage
             do {
                 let reply = try await store.sendCoachTurn(
-                    history: history.map { NativeCoachMessage(role: $0.role == .user ? .user : .assistant, text: $0.text) },
+                    history: wireHistory,
                     sourceIsInsightPrefill: sourceIsInsightPrefill
                 )
                 outcome = NativeCoachTranscriptMessage(
                     id: UUID().uuidString, role: .assistant, text: reply.text,
                     answeredBy: reply.answeredBy
                 )
+            } catch NativeCoachTransportError.consentRequired(let recipient) {
+                // Spec §4.1 fallback: on-device failed and TradeReady AI is not
+                // allowed. Undo the optimistic append and ask; no error bubble.
+                guard !Task.isCancelled, store.coachReplyStillValid(ticket) else { return }
+                messages.removeAll { $0.id == userMessage.id }
+                input = text
+                prefillIsInsightOriginated = sourceIsInsightPrefill
+                sending = false
+                activeSendTask = nil
+                pendingConsent = PendingConsent(
+                    recipient: recipient, feature: .coachFallback, text: text,
+                    sourceIsInsightPrefill: sourceIsInsightPrefill, ticket: store.coachConversationTicket()
+                )
+                return
             } catch let error as NativeCoachTransportError {
                 outcome = NativeCoachTranscriptMessage(
                     id: UUID().uuidString, role: .assistant,
