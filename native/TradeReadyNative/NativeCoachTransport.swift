@@ -85,6 +85,10 @@ struct NativeCoachProviderSummary: Equatable, Sendable {
 /// `Something went wrong: \(error.message)` bubble reads identically. Provider
 /// keys never appear in any case's message.
 enum NativeCoachTransportError: Error, Equatable, Sendable {
+    /// Chat Completions / Anthropic call made with an empty key (§3.4).
+    case missingKey(NativeAIProvider)
+    /// Shims for `missingKey(.anthropic)` / `missingKey(.groq)`; AppStore,
+    /// Settings and key tests still use them until Wave 3 removes them.
     case missingAnthropicKey
     case missingGroqKey
     case backendNotConfigured
@@ -98,6 +102,8 @@ enum NativeCoachTransportError: Error, Equatable, Sendable {
 
     var message: String {
         switch self {
+        case .missingKey(let provider):
+            return "No AI key set. Add your \(provider.displayName) API key in Settings → AI Assistant."
         case .missingAnthropicKey:
             return "No AI key set. Add your Anthropic API key in Settings → AI Assistant."
         case .missingGroqKey:
@@ -200,10 +206,143 @@ struct NativeCoachTransport: Sendable {
 
     var backendBaseURL: URL?
     var loader: any NativeCoachHTTPDataLoading
+    /// The on-device tier (§5.1). `nil` means unavailable.
+    var onDevice: (any NativeOnDeviceCoachGenerating)?
+    /// The hang guard's budget (§5.3). Injectable so tests use a short one.
+    var onDeviceTimeout: Duration
 
-    init(backendBaseURL: URL?, loader: any NativeCoachHTTPDataLoading = URLSession.shared) {
+    init(
+        backendBaseURL: URL?,
+        loader: any NativeCoachHTTPDataLoading = URLSession.shared,
+        onDevice: (any NativeOnDeviceCoachGenerating)? = nil,
+        onDeviceTimeout: Duration = .seconds(45)
+    ) {
         self.backendBaseURL = backendBaseURL
         self.loader = loader
+        self.onDevice = onDevice
+        self.onDeviceTimeout = onDeviceTimeout
+    }
+
+    // MARK: Route selection (§2.1)
+
+    /// Pure route table. A selected own-key provider with a non-empty key
+    /// always wins; otherwise unavailable -> sticky -> complex -> on-device.
+    /// `gateSaysComplex` is the complexity gate's verdict, passed as a `Bool`
+    /// so this file does not depend on `NativeCoachComplexity.swift`.
+    static func route(
+        ownProvider: NativeAIProvider?,
+        ownKey: String,
+        onDeviceAvailable: Bool,
+        gateSaysComplex: Bool,
+        conversationUsedBackend: Bool
+    ) -> NativeCoachRoute {
+        if let ownProvider, !ownKey.isEmpty { return .ownKey(ownProvider, apiKey: ownKey) }
+        if !onDeviceAvailable { return .backend(.unavailable) }
+        if conversationUsedBackend { return .backend(.sticky) }
+        if gateSaysComplex { return .backend(.complex) }
+        return .onDevice
+    }
+
+    // MARK: Routed send (§2.3, §5.4)
+
+    /// Sends one turn along `route` and reports which tier answered.
+    /// Own-key errors propagate (no fallback). An on-device failure of any
+    /// kind except cancellation falls back to the backend with the same
+    /// messages and system prompt; backend errors surface as today.
+    func sendMessage(
+        route: NativeCoachRoute,
+        messages: [NativeCoachMessage],
+        systemPrompt: String?,
+        sessionBytes: Data?
+    ) async throws -> NativeCoachReply {
+        switch route {
+        case .ownKey(let provider, let key):
+            let text: String
+            switch provider.wireShape {
+            case .anthropicMessages:
+                text = try await sendClaude(messages: messages, systemPrompt: systemPrompt, apiKey: key)
+            case .chatCompletions:
+                text = try await sendChatCompletions(provider: provider, messages: messages, systemPrompt: systemPrompt, apiKey: key)
+            }
+            return NativeCoachReply(text: text, answeredBy: .ownKey(provider), fallback: nil)
+        case .backend:
+            let text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+            return NativeCoachReply(text: text, answeredBy: .backend, fallback: nil)
+        case .onDevice:
+            guard let generator = onDevice, generator.isAvailable else {
+                // Routed on-device but the tier vanished (or was never
+                // injected): not a generation failure, so `.other`.
+                return try await backendFallback(.other, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+            }
+            let reason: NativeCoachFallbackReason
+            do {
+                let text = try await generateOnDevice(generator, messages: messages, systemPrompt: systemPrompt)
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    reason = .empty
+                } else {
+                    return NativeCoachReply(text: text, answeredBy: .onDevice, fallback: nil)
+                }
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                reason = Self.fallbackReason(for: error)
+            }
+            try Task.checkCancellation()
+            return try await backendFallback(reason, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+        }
+    }
+
+    private func backendFallback(
+        _ reason: NativeCoachFallbackReason,
+        messages: [NativeCoachMessage],
+        systemPrompt: String?,
+        sessionBytes: Data?
+    ) async throws -> NativeCoachReply {
+        let text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+        return NativeCoachReply(text: text, answeredBy: .backend, fallback: reason)
+    }
+
+    private static func fallbackReason(for error: Error) -> NativeCoachFallbackReason {
+        guard let onDeviceError = error as? NativeOnDeviceCoachError else { return .other }
+        switch onDeviceError {
+        case .doesNotFit: return .context
+        case .timedOut: return .timeout
+        case .empty: return .empty
+        case .failed(let reason): return reason
+        }
+    }
+
+    /// Runs the on-device call under the hang guard (§5.3). The result is
+    /// delivered through a once-only race, so a timeout falls back promptly
+    /// even if the generator ignores cancellation; the generation task is
+    /// still cancelled. Outer cancellation cancels both and throws
+    /// `CancellationError`.
+    private func generateOnDevice(
+        _ generator: any NativeOnDeviceCoachGenerating,
+        messages: [NativeCoachMessage],
+        systemPrompt: String?
+    ) async throws -> String {
+        let recent = Array(messages.suffix(Self.maxHistory))
+        let prompt = systemPrompt ?? ""
+        let timeout = onDeviceTimeout
+        let race = NativeOnDeviceRace()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+                let generation = Task {
+                    do {
+                        race.finish(.success(try await generator.respond(systemPrompt: prompt, history: recent, maxTokens: Self.maxTokens)))
+                    } catch {
+                        race.finish(.failure(error))
+                    }
+                }
+                let timer = Task {
+                    try? await Task.sleep(for: timeout)
+                    if !Task.isCancelled { race.finish(.failure(NativeOnDeviceCoachError.timedOut)) }
+                }
+                race.start(continuation, tasks: [generation, timer])
+            }
+        } onCancel: {
+            race.finish(.failure(CancellationError()))
+        }
     }
 
     /// Provider precedence: user Anthropic key -> user Groq key -> backend proxy.
@@ -266,24 +405,41 @@ struct NativeCoachTransport: Sendable {
         return text
     }
 
-    // MARK: Groq (`sendGroqMessage`)
+    // MARK: Chat Completions (`sendGroqMessage`, generalized per §3.4)
 
+    /// Groq keeps its own shim (and its `missingGroqKey` error) over the
+    /// generic sender; the request body is unchanged.
     func sendGroq(messages: [NativeCoachMessage], systemPrompt: String?, apiKey: String) async throws -> String {
         guard !apiKey.isEmpty else { throw NativeCoachTransportError.missingGroqKey }
+        return try await sendChatCompletions(provider: .groq, messages: messages, systemPrompt: systemPrompt, apiKey: apiKey)
+    }
+
+    /// OpenAI-style Chat Completions for any catalog provider whose
+    /// `wireShape` is `.chatCompletions`; every provider-specific fact (URL,
+    /// model, token-limit field, temperature, extra body) comes from the
+    /// catalog row.
+    func sendChatCompletions(
+        provider: NativeAIProvider,
+        messages: [NativeCoachMessage],
+        systemPrompt: String?,
+        apiKey: String
+    ) async throws -> String {
+        guard provider.wireShape == .chatCompletions else { throw NativeCoachTransportError.unavailable }
+        guard !apiKey.isEmpty else { throw NativeCoachTransportError.missingKey(provider) }
         let recent = Array(messages.suffix(Self.maxHistory))
         var chatMessages: [[String: String]] = []
         if let systemPrompt, !systemPrompt.isEmpty {
             chatMessages.append(["role": "system", "content": systemPrompt])
         }
         chatMessages.append(contentsOf: recent.map { ["role": $0.role.rawValue, "content": $0.text] })
-        let body: [String: Any] = [
-            "model": NativeCoachModel.groq,
-            "messages": chatMessages,
-            "max_tokens": Self.maxTokens,
-            "temperature": 0.7,
-        ]
+        // Fixed extra keys first; the core keys below win on any collision.
+        var body: [String: Any] = provider.extraBodyJSONObject
+        body["model"] = provider.modelID
+        body["messages"] = chatMessages
+        body[provider.tokenLimitField] = Self.maxTokens
+        if provider.sendsTemperature { body["temperature"] = 0.7 }
 
-        var request = URLRequest(url: Self.groqURL)
+        var request = URLRequest(url: provider.endpoint)
         request.httpMethod = "POST"
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -389,5 +545,45 @@ struct NativeCoachTransport: Sendable {
     private func load(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do { return try await loader.data(for: request) }
         catch { throw NativeCoachTransportError.unavailable }
+    }
+}
+
+/// Once-only hand-off between the on-device generation, the hang-guard timer
+/// and outer cancellation. The first `finish` wins: it cancels the other
+/// tasks and resumes the continuation exactly once, whichever of `start` and
+/// `finish` happens first.
+private final class NativeOnDeviceRace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String, Error>?
+    private var tasks: [Task<Void, Never>] = []
+    private var result: Result<String, Error>?
+    private var resumed = false
+
+    func start(_ continuation: CheckedContinuation<String, Error>, tasks: [Task<Void, Never>]) {
+        lock.lock()
+        self.continuation = continuation
+        self.tasks = tasks
+        let pending = result
+        lock.unlock()
+        if let pending { deliver(pending) }
+    }
+
+    func finish(_ outcome: Result<String, Error>) {
+        lock.lock()
+        guard result == nil else { lock.unlock(); return }
+        result = outcome
+        lock.unlock()
+        deliver(outcome)
+    }
+
+    private func deliver(_ outcome: Result<String, Error>) {
+        lock.lock()
+        guard !resumed, let continuation else { lock.unlock(); return }
+        resumed = true
+        let toCancel = tasks
+        self.continuation = nil
+        lock.unlock()
+        toCancel.forEach { $0.cancel() }
+        continuation.resume(with: outcome)
     }
 }
