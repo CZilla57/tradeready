@@ -47,6 +47,7 @@ struct NativeExpenseEditor: View {
     /// Monotonic scan id: a result from a photo the user already removed or
     /// replaced is discarded (RN keeps the same guard in `scanIdRef`).
     @State private var scanID = 0
+    @State private var pendingConsent: PendingReceiptConsent?
     @State private var pickerItem: PhotosPickerItem?
     @State private var showingLibrary = false
     @State private var showingCamera = false
@@ -150,6 +151,22 @@ struct NativeExpenseEditor: View {
                 Button("OK", role: .cancel) { alert = nil }
             } message: { value in
                 Text(value.message)
+            }
+            .sheet(item: $pendingConsent) { pending in
+                NativeAIConsentSheet(
+                    recipient: pending.recipient,
+                    feature: .receipt,
+                    onAllow: {
+                        pendingConsent = nil
+                        guard store.grantAIConsent(pending.recipient, surface: .receipt) else { return }
+                        guard pending.scanID == scanID, draft.receiptUri == pending.receiptUri else { return }
+                        startScan(receiptUri: pending.receiptUri, scanID: pending.scanID)
+                    },
+                    onNotNow: {
+                        pendingConsent = nil
+                        store.declineAIConsent(pending.recipient, surface: .receipt)
+                    }
+                )
             }
             .confirmationDialog("Add Receipt Photo", isPresented: $showingReceiptSource, titleVisibility: .visible) {
                 // A device without a camera (or a disabled one) is offered the
@@ -349,6 +366,17 @@ struct NativeExpenseEditor: View {
         }
         draft.receiptUri = receiptUri
         scanBlurry = false
+        // Spec §4.3: ask before the photo is sent. Not now / a refused grant
+        // leaves the photo attached, no scan, and the form as the owner has it.
+        if let recipient = store.aiConsentNeeded(for: .receipt) {
+            scanState = .idle
+            pendingConsent = PendingReceiptConsent(recipient: recipient, receiptUri: receiptUri, scanID: currentScan)
+            return
+        }
+        startScan(receiptUri: receiptUri, scanID: currentScan)
+    }
+
+    private func startScan(receiptUri: String, scanID currentScan: Int) {
         scanState = .reading
 
         Task {
@@ -433,6 +461,15 @@ struct NativeExpenseEditor: View {
             set: { if !$0 { alert = nil } }
         )
     }
+}
+
+/// The consent question waiting on the owner's answer, with what the scan
+/// needs to resume (spec §4.3).
+private struct PendingReceiptConsent: Identifiable {
+    let id = UUID()
+    let recipient: NativeAIRecipient
+    let receiptUri: String
+    let scanID: Int
 }
 
 /// RN's `Alert.alert` cases the modal can raise, in one slot.

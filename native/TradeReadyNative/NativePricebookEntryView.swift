@@ -40,6 +40,7 @@ struct NativePricebookEntryView: View {
     @State private var prefillJobDraft: NativeJobPricingDraft?
     @State private var suggestion: NativeAIPricingSuggestion?
     @State private var isSuggesting = false
+    @State private var pendingConsent: PendingPricebookConsent?
     @State private var alert: NativePricebookAlert?
     @State private var showingDeleteConfirmation = false
     /// Stable base for locally minted child ids (`m<base>-<n>`, `jc<base>-<n>`).
@@ -173,6 +174,21 @@ struct NativePricebookEntryView: View {
                 }
             }
             .sheet(item: $prefillJobDraft) { NativePricingCalculatorView(draft: $0) }
+            .sheet(item: $pendingConsent) { pending in
+                NativeAIConsentSheet(
+                    recipient: pending.recipient,
+                    feature: .pricebook,
+                    onAllow: {
+                        pendingConsent = nil
+                        guard store.grantAIConsent(pending.recipient, surface: .pricebook) else { return }
+                        runSuggestions(pending.input)
+                    },
+                    onNotNow: {
+                        pendingConsent = nil
+                        store.declineAIConsent(pending.recipient, surface: .pricebook)
+                    }
+                )
+            }
             .confirmationDialog(
                 "Delete Service",
                 isPresented: $showingDeleteConfirmation,
@@ -351,8 +367,6 @@ struct NativePricebookEntryView: View {
             alert = .validation(NativePricebookSuggestion.missingNameMessage)
             return
         }
-        isSuggesting = true
-        suggestion = nil
         let input = NativePricebookAIInput(
             serviceName: form.name.trimmingCharacters(in: .whitespacesAndNewlines),
             description: form.description,
@@ -363,6 +377,18 @@ struct NativePricebookEntryView: View {
             trade: store.settings.trade.isEmpty ? "general" : store.settings.trade,
             region: store.settings.region
         )
+        // Spec §4.3: ask before the item is sent; Not now leaves the form as typed.
+        if let recipient = store.aiConsentNeeded(for: .pricebook) {
+            pendingConsent = PendingPricebookConsent(recipient: recipient, input: input)
+            return
+        }
+        runSuggestions(input)
+    }
+
+    private func runSuggestions(_ input: NativePricebookAIInput) {
+        guard !isSuggesting else { return }
+        isSuggesting = true
+        suggestion = nil
         Task {
             let result = await store.pricebookSuggestion(input)
             isSuggesting = false
@@ -418,6 +444,14 @@ struct NativePricebookEntryView: View {
             set: { if !$0 { alert = nil } }
         )
     }
+}
+
+/// The consent question waiting on the owner's answer, with the input to
+/// resume with (spec §4.3).
+private struct PendingPricebookConsent: Identifiable {
+    let id = UUID()
+    let recipient: NativeAIRecipient
+    let input: NativePricebookAIInput
 }
 
 /// RN's `Alert.alert` cases from the pricebook entry screen.

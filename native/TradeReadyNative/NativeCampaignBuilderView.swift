@@ -46,6 +46,7 @@ struct NativeCampaignBuilderView: View {
     @State private var draftWarnings: [String] = []
     @State private var lastDraftOutput: [NativeCampaignMessage.Kind: NativeCampaignDrafting.Draft] = [:]
     @State private var confirmingRedraft = false
+    @State private var pendingConsent: PendingAIConsent?
     @State private var confirmingDelete = false
     @State private var isStarting = false
     @State private var session: NativeCampaignSessionRequest?
@@ -113,6 +114,21 @@ struct NativeCampaignBuilderView: View {
         .onChange(of: step) { _, _ in
             persist()
             resolveLinkIfNeeded()
+        }
+        .sheet(item: $pendingConsent) { pending in
+            NativeAIConsentSheet(
+                recipient: pending.recipient,
+                feature: .campaign,
+                onAllow: {
+                    pendingConsent = nil
+                    guard store.grantAIConsent(pending.recipient, surface: .campaign) else { return }
+                    Task { await performDraft() }
+                },
+                onNotNow: {
+                    pendingConsent = nil
+                    store.declineAIConsent(pending.recipient, surface: .campaign)
+                }
+            )
         }
         .confirmationDialog("Replace your message?", isPresented: $confirmingRedraft, titleVisibility: .visible) {
             Button("Replace with a new draft", role: .destructive) { Task { await performDraft() } }
@@ -781,6 +797,11 @@ struct NativeCampaignBuilderView: View {
 
     private func performDraft() async {
         guard !isDrafting, let current = draft else { return }
+        // Spec §4.3: ask before anything is sent; "Not now" leaves the brief as typed.
+        if let recipient = store.aiConsentNeeded(for: .campaign) {
+            pendingConsent = PendingAIConsent(recipient: recipient)
+            return
+        }
         isDrafting = true
         defer { isDrafting = false }
         persist()
@@ -827,6 +848,12 @@ struct NativeCampaignBuilderView: View {
             errorMessage = "The campaign could not be started. Nothing was sent."
         }
     }
+}
+
+/// The consent question waiting on the owner's answer (spec §4.3).
+private struct PendingAIConsent: Identifiable {
+    let id = UUID()
+    let recipient: NativeAIRecipient
 }
 
 /// "9 excluded": who is left out, grouped by reason.
