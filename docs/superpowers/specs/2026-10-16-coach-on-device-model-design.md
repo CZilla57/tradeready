@@ -64,7 +64,7 @@
 
 The coach routes each turn down one chain:
 
-1. **The user's own provider.** One provider the owner picks in Settings, whose key is saved. There are eight choices (§3.1), up from two.
+1. **The user's own provider.** One provider the owner picks in Settings, whose key is saved. There are seven choices (§3.1 and §14.2), up from two.
 2. **On-device** (`SystemLanguageModel.default`). Used only when all of these hold:
    - no own provider is active;
    - iOS 26+ and the model is available;
@@ -76,7 +76,7 @@ Key rules:
 - **An own-key provider's errors surface as today.** The coach never routes around a key the owner chose (§12 D1).
 - **Once a conversation uses the backend, it stays there until "New chat".**
 - **Own-key providers that speak the OpenAI Chat Completions shape share one generic sender.** That is everything except Anthropic. Groq's sender becomes that generic path, with its RN-pinned behavior unchanged.
-- **A fixed precedence between saved keys is replaced by an explicit selection.** With eight providers, "first non-empty key wins" would be unpredictable.
+- **A fixed precedence between saved keys is replaced by an explicit selection.** With seven providers, "first non-empty key wins" would be unpredictable.
 
 ## 2. Routing
 
@@ -132,7 +132,6 @@ New `enum NativeAIProvider: String, CaseIterable` replaces `NativeAIProviderKeyK
 |---|---|---|---|---|---|
 | `anthropic` | Anthropic (Claude) | Anthropic Messages | `https://api.anthropic.com/v1/messages` | `sk-ant-` | `anthropicKey` (existing) |
 | `openai` | OpenAI (ChatGPT) | Chat Completions | `https://api.openai.com/v1/chat/completions` | `sk-`, but not `sk-ant-` or `sk-or-` | `openaiKey` |
-| `gemini` | Google (Gemini) | Chat Completions (Google's OpenAI-compatible endpoint) | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | `AIza` | `geminiKey` (already in the wipe list) |
 | `xai` | xAI (Grok) | Chat Completions | `https://api.x.ai/v1/chat/completions` | `xai-` | `xaiKey` |
 | `deepseek` | DeepSeek | Chat Completions | `https://api.deepseek.com/chat/completions` | `sk-` | `deepseekKey` |
 | `kimi` | Moonshot (Kimi) | Chat Completions | `https://api.moonshot.ai/v1/chat/completions` | `sk-` | `kimiKey` |
@@ -196,7 +195,7 @@ Each provider also carries:
 
 Advanced section, replacing the two fixed key cards:
 
-1. **"Your provider" picker:** None plus the eight providers, in §3.1 order. Each option shows "Key saved" when that provider has a saved key.
+1. **"Your provider" picker:** None plus the seven providers, in §3.1 order. Each option shows "Key saved" when that provider has a saved key.
 2. **One key card for the selected provider**, using today's card behavior (`AIProviderKeySection`): hint, status, `SecureField`, Save, Remove, and the "Saved / Not set / Unavailable" states.
 3. **Remove all keys:** clears every provider account and the selection. Most useful before handing over a device.
 
@@ -330,7 +329,7 @@ The line "Secure provider credentials are never written to the local business-da
 
 ## 7. Analytics
 
-- **`ai_chat_sent.provider`** stays the *planned* route, fired before the send (RN parity). New value set: `anthropic|openai|gemini|xai|deepseek|kimi|groq|openrouter|on_device|backend`.
+- **`ai_chat_sent.provider`** stays the *planned* route, fired before the send (RN parity). New value set: `anthropic|openai|xai|deepseek|kimi|groq|openrouter|on_device|backend`.
 - **New event `ai_chat_backend_used`**, fired once per turn when no own provider is active and the backend is called. Properties:
   - `reason`: `unavailable|complex|sticky|on_device_failed`
   - `detail` (only for `complex` and `on_device_failed`): the gate rule (`pricing|tax|math|length|multiPart|depth`) or the fallback reason (`context|guardrail|timeout|empty|other`)
@@ -429,7 +428,7 @@ Also:
 - **A weak but non-empty on-device answer does not fall back.**
 - **`ai_chat_sent.provider` is the planned route.** A fallback shows up only in `ai_chat_backend_used`.
 - **Signed out or offline with no own provider:** simple prompts work; complex prompts get today's backend errors.
-- **Model ids for eight providers will go stale.** Each is one constant, and a retired model surfaces as that provider's error in the bubble.
+- **Model ids for seven providers will go stale.** Each is one constant, and a retired model surfaces as that provider's error in the bubble.
 - **Receipt OCR and pricebook use only the Anthropic key** (§3.6). An owner who picks another provider still sends receipts and pricebook requests to the backend.
 - **Native-only difference from RN.** Record it in `docs/native-parity-matrix.md` rows "AI coach" (`:119`) and "AI Assistant" (`:136`).
 
@@ -441,10 +440,10 @@ Also:
 - **D4. No on-device retry after a backend failure.**
 - **D5. Sticky backend per conversation** (§2.2).
 - **D6. Gate thresholds:** 500 characters, 3 figures, 3 questions, more than 8 prior messages, 45-second hang guard. These are starting values.
-- **D7. Provider list** (§3.1): Anthropic, OpenAI, Google, xAI, DeepSeek, Moonshot (Kimi), Groq, OpenRouter.
+- **D7. Provider list** (§3.1, §14.2): Anthropic, OpenAI, xAI, DeepSeek, Moonshot (Kimi), Groq, OpenRouter. Google Gemini is deferred (§14.2).
   - Mistral is excluded because its keys have no prefix the redaction screens can recognize.
   - OpenRouter is included as the catch-all for other models (Qwen, Llama and so on) with one fixed default model. A free-text model field is deferred.
-- **D8. Explicit selection** instead of key-presence precedence (§3.2). With eight providers, "first saved key wins" is unpredictable.
+- **D8. Explicit selection** instead of key-presence precedence (§3.2). With seven providers, "first saved key wins" is unpredictable.
 - **D9. Neutral, factual data-handling copy for every provider** (§6.2). It names the provider and says its terms apply, with no per-country warnings. **Owner check:** DeepSeek and Moonshot process data in China. Decide whether you want a stronger notice, and confirm the App Store privacy label still describes "sent to a third-party AI provider the user chooses with their own key".
 
 ## 13. Out of scope
@@ -455,3 +454,75 @@ Also:
 - **A free-text model id or a custom base URL** (OpenRouter models, self-hosted, Azure OpenAI).
 - **`PrivateCloudComputeLanguageModel` (iOS 27):** a possible tier between on-device and the backend. It has its own quota and availability model, and it is not on-device.
 - **Streaming replies.**
+
+## 14. Build record
+
+### 14.1 Provider facts (2026-10-16)
+
+| Provider | Endpoint | Key prefix | Model id | Token-limit field | temperature | Auth | Sources |
+|---|---|---|---|---|---|---|---|
+| OpenAI | POST `https://api.openai.com/v1/chat/completions` | UNKNOWN (docs show only the placeholder `sk-...`) | `gpt-6-luna` (reasoning model; default effort `medium`; `none` turns reasoning off) | `max_completion_tokens` (`max_tokens` deprecated) | Omit unless reasoning effort is `none` | `Authorization: Bearer <key>` | https://developers.openai.com/api/reference/python/resources/chat/subresources/completions/methods/create ; https://developers.openai.com/api/docs/models/gpt-6-luna ; https://developers.openai.com/api/docs/guides/latest-model ; https://developers.openai.com/api/reference/overview |
+| Google Gemini | POST `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` | UNKNOWN (docs state no key format) | `gemini-3.5-flash-lite` (thinking status UNKNOWN; compat-page example uses `gemini-3.8-flash`) | UNKNOWN | UNKNOWN | `Authorization: Bearer <key>` | https://ai.google.dev/gemini-api/docs/openai ; https://ai.google.dev/gemini-api/docs/models ; https://ai.google.dev/gemini-api/docs/api-key.md.txt |
+| xAI (Grok) | POST `https://api.x.ai/v1/chat/completions` (documented as legacy; Responses API recommended) | UNKNOWN | `grok-4.20-0309-non-reasoning` (docs: Reasoning: No) | `max_completion_tokens` (`max_tokens` deprecated) | UNKNOWN for this model (generic docs say only "between 0 and 2") | `Authorization: Bearer <key>` | https://docs.x.ai/developers/model-capabilities/legacy/chat-completions ; https://docs.x.ai/developers/rest-api-reference/inference/chat-completions ; https://docs.x.ai/developers/models/grok-4.20-0309-non-reasoning |
+| DeepSeek | POST `https://api.deepseek.com/chat/completions` | UNKNOWN (docs say only "apply for an API key") | `deepseek-flash` (thinking is the default mode; non-thinking also supported) | `max_tokens` (only field documented; `max_completion_tokens` not mentioned) | Accepted; "Has no effect in thinking mode." | `Authorization: Bearer <key>` | https://api-docs.deepseek.com/api/create-chat-completion ; https://api-docs.deepseek.com/quick_start/pricing ; https://api-docs.deepseek.com/ |
+| Moonshot (Kimi) | POST `https://api.moonshot.ai/v1/chat/completions` | UNKNOWN (docs say only "create and copy an API Key") | `kimi-k3` (always thinking; docs' getting-started model). Docs call `kimi-k2.6` "A powerful general-purpose model." | `max_completion_tokens` (`max_tokens` deprecated) | Do not send (fixed at 1.0 for `kimi-k3`) | `Authorization: Bearer <key>` | https://platform.kimi.ai/docs/api/chat ; https://platform.kimi.ai/docs/guide/start-using-kimi-api ; https://platform.kimi.ai/docs/guide/kimi-k3-quickstart |
+| OpenRouter | POST `https://openrouter.ai/api/v1/chat/completions` | `sk-or-v1-` followed by 64 lowercase hex characters | UNKNOWN (no fast default named; quickstart example uses `~openai/gpt-sol-latest`) | `max_tokens` (schema only; `max_completion_tokens` not mentioned) | Schema range [0, 2]; model-specific UNKNOWN | `Authorization: Bearer <key>` | https://openrouter.ai/docs/api/reference/overview ; https://openrouter.ai/docs/quickstart ; https://openrouter.ai/docs/projects/docs/guides/features/guardrails/secret-formats |
+
+- **OpenAI**
+  - Endpoint: "/chat/completions" (create reference, endpoint path); base URL from the models example: "https://api.openai.com/v1/models".
+  - Auth: "Authorization: Bearer OPENAI_API_KEY_OR_ACCESS_TOKEN".
+  - Token field: "This value is now deprecated in favor of `max_completion_tokens`, and is not compatible with o-series models."
+  - Temperature: "When reasoning effort is not `none`, remove `temperature`, `top_p`, and `top_logprobs`;".
+  - Model: "Our most efficient model for focused, high-volume tasks." (`gpt-6-luna`); "`reasoning.effort` supports `none`, `low`, `medium` (default), `high`, `xhigh`, and `max`."
+  - Key prefix: UNKNOWN (no format statement; only the example "sk-...").
+- **Google Gemini**
+  - Endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".
+  - Auth: "Authorization: Bearer $GEMINI_API_KEY".
+  - Model: "Our fastest, most cost-effective 3.5 model for high-throughput execution." (`gemini-3.5-flash-lite`).
+  - Key prefix: UNKNOWN. The API-key page has no prefix statement (NONE). Forum posts report newer "AQ." keys; these are not official.
+  - Token field and temperature: UNKNOWN. The compat page has no statement on them.
+- **xAI (Grok)**
+  - Endpoint: "POST /v1/chat/completions"; "Chat Completions is offered as a legacy endpoint."
+  - Auth: "Authorization: Bearer $XAI_API_KEY".
+  - Token field: "[DEPRECATED] The maximum number of tokens that can be generated in the chat completion."; "Deprecated in favor of `max_completion_tokens`."
+  - Temperature: "What sampling temperature to use, between 0 and 2." (generic; no model-specific statement).
+  - Model: "Grok 4.20 is a high-performance model with industry-leading speed and agentic tool calling capabilities." ("Reasoning: No").
+  - Key prefix: UNKNOWN (no statement found).
+- **DeepSeek**
+  - Endpoint: "https://api.deepseek.com/chat/completions" (curl example).
+  - Auth: "Authorization: Bearer ${DEEPSEEK_API_KEY}".
+  - Model: "Use `deepseek-flash` as the model name."; "Supports both non-thinking and thinking (default) modes".
+  - Token field: "The maximum number of tokens that can be generated in the chat completion." (`max_tokens` only).
+  - Temperature: "Has no effect in thinking mode."
+  - Key prefix: UNKNOWN ("apply for an API key"; no format).
+- **Moonshot (Kimi)**
+  - Endpoint: "https://api.moonshot.ai/v1/chat/completions".
+  - Auth: "Authorization: Bearer $MOONSHOT_API_KEY".
+  - Model: "If you are not sure which model to choose, start with `kimi-k3`."; "K3 always has thinking mode enabled."
+  - Token field: "Deprecated, please refer to max_completion_tokens" (`max_tokens`); "The maximum number of tokens to generate for the chat completion."
+  - Temperature: "`temperature=1.0`, `top_p=0.95`, `n=1`, `presence_penalty=0`, and `frequency_penalty=0` are fixed; omit them from requests."
+  - Key prefix: UNKNOWN (no format statement).
+- **OpenRouter**
+  - Endpoint: "This will be the body of your `POST` request to the `/api/v1/chat/completions` endpoint."
+  - Auth: "Authorization: 'Bearer <OPENROUTER_API_KEY>'".
+  - Key prefix: "`sk-or-v1-` followed by 64 lowercase hexadecimal characters."
+  - Token field: "max_tokens?: number; // Range: [1, context_length)" (schema; no `max_completion_tokens` mention).
+  - Temperature: "temperature?: number; // Range: [0, 2]" (schema).
+  - Model: "You can substitute any model slug here." (quickstart; no default fast model named).
+
+### 14.2 Orchestrator decisions on provider facts (2026-10-16)
+
+Checked against the providers' own docs before Wave 1. These override the §3.1 table where they differ.
+
+| Provider | Model id | Token field (limit) | temperature | Extra body | Key prefix rule |
+|---|---|---|---|---|---|
+| `openai` | `gpt-6-luna` | `max_completion_tokens` (600) | not sent | `"reasoning_effort": "none"` (developers.openai.com/api/docs/models: Luna is the only listed model whose effort includes `none`) | `sk-`, not `sk-ant-`/`sk-or-` (format undocumented; widely used, recorded as an assumption) |
+| `xai` | `grok-4.20-0309-non-reasoning` | `max_completion_tokens` (600) | not sent (unconfirmed for this model) | none | `xai-` (undocumented assumption) |
+| `deepseek` | `deepseek-flash` | `max_tokens` (600) | not sent (no effect in thinking mode; omitted for simplicity) | `"thinking": {"type": "disabled"}` (api-docs.deepseek.com/guides/thinking_mode: "Thinking mode is enabled by default") | `sk-` (undocumented assumption) |
+| `kimi` | `kimi-k2.6` | `max_completion_tokens` (600) | not sent | `"thinking": {"type": "disabled"}` (platform.kimi.ai models overview: `thinking` accepted as enabled/disabled on kimi-k2.6; `kimi-k3` always reasons and is not used) | `sk-` (undocumented assumption) |
+| `openrouter` | `openrouter/auto` (openrouter.ai auto-router docs) | `max_tokens` (600) | `0.7` | none | `sk-or-` (documented: `sk-or-v1-` + 64 hex) |
+
+- **`gemini` is dropped from §3.1 for this build (deferred).** Google AI Studio now issues only "AQ." keys, and Google staff replies in discuss.ai.google.dev threads say AI Studio "will now only generate Authentication Key (AQ) keys". Users report those keys return 401 on the REST endpoint. They also contain a `.`, which fails the `[A-Za-z0-9_-]` rule and is not in the redaction prefixes. The `geminiKey` account stays in the wipe list (it predates this work). Re-add Gemini once Google documents AQ keys on the OpenAI-compatible endpoint. The catalog is now **seven** providers, and analytics drops `gemini`.
+- **Body quirks become data.** Each catalog entry carries: the token-field name, whether `temperature` is sent, and a fixed extra-body dictionary (the `reasoning_effort`/`thinking` keys above).
+- **Responses are parsed from `choices[0].message.content` only.** `reasoning_content` is ignored, and an empty `content` is `emptyResponse`.
+- **The undocumented key prefixes are tunable.** If a provider issues a new format, the Save button rejects the key with the prefix message. The fix is one constant plus, if needed, one redaction prefix.
