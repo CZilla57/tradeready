@@ -300,7 +300,7 @@ These are already written into the spec. Record them in spec §14 at close.
 | 2A gate | Sonnet | done | Branch `feat/coach-ai-providers-gate` 5bb83385; inflection suffixes + list-marker fix added in follow-up; runner green (orchestrator re-ran) |
 | 2B key layer | Sonnet | running | worktree `coach-ai-providers-keys` |
 | 2C transport | Sonnet | running | worktree `coach-ai-providers-transport` |
-| 2D adapter | Sonnet | running | worktree `coach-ai-providers-adapter` |
+| 2D adapter | Sonnet | done | Merged; typecheck clean at iOS 17.0/26.0/27.0 (orchestrator re-ran). Transcript (not flatten); runtime context overflow → doesNotFit; unverified on device |
 | 2E analytics + docs | Haiku | running | worktree `coach-ai-providers-analytics` |
 | merge + compile | orchestrator | not started | |
 | 3 AppStore integration | Opus | not started | |
