@@ -24,11 +24,9 @@ struct TradeReadyNativeApp: App {
         // Coach spec 2026-10-16 §5.1: the on-device tier (FoundationModels,
         // iOS 26+). This is the only place the live adapter is referenced;
         // host tests inject fakes.
-        let store = AppStore(
-            onDeviceCoach: NativeOnDeviceCoachFactory.liveIfAvailable(),
-            analytics: NativeAnalyticsTransport.live(),
-            crashReporting: crashReporter
-        )
+        let store = AppStore(analytics: NativeAnalyticsTransport.live(),
+                             crashReporting: crashReporter,
+                             onDeviceCoach: NativeOnDeviceCoachFactory.liveIfAvailable())
         _store = StateObject(wrappedValue: store)
         let coordinator = NativeEstimateFollowUpNotificationCoordinator(
             center: NativeSystemEstimateFollowUpNotificationCenter(),

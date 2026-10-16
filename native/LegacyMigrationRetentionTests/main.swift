@@ -110,7 +110,7 @@ struct LegacyMigrationRetentionTests {
             print("\nRETENTION CHECK FAILED: \(failures + 1) assertion(s) failed.")
             exit(1)
         }
-        // Coach spec 2026-10-16 §5.1 added a leading `onDeviceCoach:` argument,
+        // Coach spec 2026-10-16 §5.1 added an `onDeviceCoach:` argument,
         // so the check reads the whole `AppStore(` call rather than its first label.
         let storeCall: Substring = {
             guard let start = appSource.range(of: "AppStore(") else { return "" }

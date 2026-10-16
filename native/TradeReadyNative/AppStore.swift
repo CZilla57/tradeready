@@ -776,9 +776,9 @@ final class AppStore: ObservableObject {
     /// `NativeOnDeviceCoachFactory.liveIfAvailable()`; nil means no on-device
     /// tier.
     convenience init(
-        onDeviceCoach: (any NativeOnDeviceCoachGenerating)? = nil,
         analytics: NativeAnalytics = NativeNoOpAnalytics(),
-        crashReporting: NativeCrashReporting = NativeNoOpCrashReporting()
+        crashReporting: NativeCrashReporting = NativeNoOpCrashReporting(),
+        onDeviceCoach: (any NativeOnDeviceCoachGenerating)? = nil
     ) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let directory = base.appending(path: "TradeReadyNative", directoryHint: .isDirectory)
