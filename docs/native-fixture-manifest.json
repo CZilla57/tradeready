@@ -7,7 +7,7 @@
    "testSources": [
     {
      "path": "native/AccessibilityAuditTests",
-     "sha256": "463ad61f109a04c35c7b673190f0855c871441ff117fbe9ba24207c3386842fa"
+     "sha256": "f03500c679adaff63cce9c97768bdb82969644231ccac8f7b07b443450af5da3"
     }
    ],
    "fixtures": []
@@ -87,7 +87,7 @@
    "testSources": [
     {
      "path": "native/AIProviderKeyTests",
-     "sha256": "bc14d3c15792df7151f6ef8d6aade6f306f0fe827662fd62a64222185a8291da"
+     "sha256": "d0685c67927610101cf4e2feb56c9ca4a9338254ee4cf50691430e9300345b7f"
     }
    ],
    "fixtures": []
