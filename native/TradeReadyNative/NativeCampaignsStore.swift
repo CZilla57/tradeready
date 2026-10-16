@@ -472,6 +472,8 @@ extension AppStore {
     /// Drafts one message kind from the owner's brief. Only Settings' business
     /// name and trade plus the brief reach the provider; never any customer.
     /// Never throws: any failure returns the goal's template with a notice.
+    /// That includes `consentRequired` (consent spec 2026-10-16 §4.3): with no
+    /// grant for the recipient nothing is sent and the template is used.
     func draftCampaignMessage(
         brief: NativeCampaignDrafting.Brief,
         bookingLinkReady: Bool

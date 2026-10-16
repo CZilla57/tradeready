@@ -1028,6 +1028,10 @@ func testAppStoreWiring() async {
     expectEqual(store.coachProviderSummary.analyticsName, "backend", "no key → backend")
 
     store.scheduleBookingTestSeedSignedInOwner(subject: "user-1115", binding: "bind-1115")
+    // Consent spec 2026-10-16: routing is tested with every recipient allowed.
+    for recipient in [NativeAIRecipient.tradeReadyAI] + NativeAIProvider.allCases.map(NativeAIRecipient.ownKey) {
+        expect(store.grantAIConsent(recipient, surface: .coach), "allow \(recipient.storageID)")
+    }
 
     changes = 0
     expectEqual(store.setAIProviderKey(.groq, entry: "  \(groqKey)\n"), .saved(.groq), "save Groq")
@@ -1697,6 +1701,7 @@ func testAnalyticsNeverCarriesAKey() async {
     let (store, directory) = makeStore("analytics", backend: backend, group: group, analytics: transport)
     defer { try? FileManager.default.removeItem(at: directory) }
     store.scheduleBookingTestSeedSignedInOwner(subject: "user-analytics", binding: "bind-analytics")
+    expect(store.grantAIConsent(.ownKey(.anthropic), surface: .coach), "allow Anthropic (analytics)")
     expectEqual(store.setAIProviderKey(.anthropic, entry: anthropicKey), .saved(.anthropic), "save Anthropic (analytics)")
     expectEqual(store.setAIProviderKey(.groq, entry: groqKey), .saved(.groq), "save Groq (analytics)")
     seedOtherProviderKeys(into: backend, binding: "bind-analytics")

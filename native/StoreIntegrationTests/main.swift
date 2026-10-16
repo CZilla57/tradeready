@@ -65,6 +65,42 @@ private struct StoreTestOCRTransport: NativeAdvisoryAITransport {
     func backendSuggest(payload: [String: Canonical.JSONValue]) -> String? { nil }
 }
 
+/// Consent spec 2026-10-16 §8.1: records where each advisory request would
+/// go — Anthropic for a key, the backend otherwise.
+private final class ConsentAdvisoryTransport: NativeAdvisoryAITransport, @unchecked Sendable {
+    static let backendHost = "backend.advisory"
+    private let lock = NSLock()
+    private var recorded: [String] = []
+    var hosts: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return recorded
+    }
+    private func record(_ host: String) {
+        lock.lock(); defer { lock.unlock() }
+        recorded.append(host)
+    }
+
+    func claudeMessage(prompt: String, apiKey: String, maxTokens: Int, imageBase64: String, mediaType: String) -> String? {
+        record(NativeAITransport.anthropicURL.host ?? "")
+        return nil
+    }
+
+    func backendExtract(imageBase64: String, mediaType: String) -> String? {
+        record(Self.backendHost)
+        return nil
+    }
+
+    func claudeMessage(prompt: String, apiKey: String, maxTokens: Int) -> String? {
+        record(NativeAITransport.anthropicURL.host ?? "")
+        return nil
+    }
+
+    func backendSuggest(payload: [String: Canonical.JSONValue]) -> String? {
+        record(Self.backendHost)
+        return nil
+    }
+}
+
 @MainActor
 private final class StoreSubscriptionServiceStub: NativeSubscriptionServing {
     var purchaseResult = Result<NativeSubscriptionPurchaseResult, Error>.success(
@@ -2344,6 +2380,15 @@ struct StoreIntegrationTests {
             loader.status = 200
             loader.responseData = Data(#"{"choices":[{"message":{"content":"BODY: Hi {FirstName}! Our $79 tune-up is back."}}]}"#.utf8)
             let brief = NativeCampaignDrafting.Brief(goal: .tuneUp, tone: .friendly, kind: .text, details: "$89 furnace tune-up")
+            // Consent spec 2026-10-16 §4.3: without a grant the draft is the
+            // template (the existing failure) and nothing is sent.
+            store.scheduleBookingTestSeedSignedInOwner(subject: "user-p33", binding: "bind-p33")
+            expect(store.aiConsentNeeded(for: .campaign) == .ownKey(.groq), "draft AI consent: Groq is the recipient and is not allowed yet")
+            let unconsented = await store.draftCampaignMessage(brief: brief, bookingLinkReady: false)
+            expect(unconsented.source == .template && unconsented.notice == NativeCampaignDrafting.fallbackNotice
+                   && loader.requestCount == 0, "draft AI consent: no grant → the template and zero requests")
+            expect(store.grantAIConsent(.ownKey(.groq), surface: .campaign), "draft AI consent: Allow Groq")
+            expect(store.aiConsentNeeded(for: .campaign) == nil, "draft AI consent: nothing needed after Allow")
             let drafted = await store.draftCampaignMessage(brief: brief, bookingLinkReady: false)
             expect(drafted.source == .ai && drafted.draft.body == "Hi {firstName}! Our $79 tune-up is back.",
                    "draft AI: the parsed reply is used")
@@ -2364,6 +2409,7 @@ struct StoreIntegrationTests {
             expect(fallback.source == .template && fallback.notice == NativeCampaignDrafting.fallbackNotice,
                    "draft AI: a provider failure starts from the template with the notice")
             store.coachOwnKeyOverride = nil
+            store.scheduleBookingTestClearOwner()
 
             // Duplicate, delete and undo; durable across a relaunch.
             guard case let .success(copy) = store.duplicateCampaign(id: saved.id) else {
@@ -3429,6 +3475,12 @@ struct StoreIntegrationTests {
                 secureSettingsStore: hostTestSecureSettingsStore()
             )
             let mutationsBeforeScan = pendingMutations(receiptURL).count
+            // Consent spec 2026-10-16 §4.3: no grant → nil (covered with a
+            // recording transport in the AI consent block); grant TradeReady AI.
+            scanStore.scheduleBookingTestSeedSignedInOwner(subject: "user-9.10", binding: "bind-9.10")
+            let unconsentedScan = await scanStore.scanReceipt(receiptUri: receiptUri)
+            expect(unconsentedScan == nil, "9.10 without consent the scan is nil")
+            expect(scanStore.grantAIConsent(.tradeReadyAI, surface: .receipt), "9.10 Allow TradeReady AI")
             let scan = await scanStore.scanReceipt(receiptUri: receiptUri)
             expect(scan?.extraction.merchant == "Home Depot" && scan?.route == "backend",
                    "9.10 a transport result is returned for review")
@@ -5621,6 +5673,7 @@ struct StoreIntegrationTests {
             // (if anything) the real Keychain holds on the machine running
             // this test.
             store.coachOwnKeyOverride = (nil, "")
+            expect(store.grantAIConsent(.tradeReadyAI, surface: .coach), "10.13 Allow TradeReady AI")
 
             let reply = try await store.sendCoachTurn(
                 history: [NativeCoachMessage(role: .user, text: "How's my month?")], sourceIsInsightPrefill: true
@@ -5662,6 +5715,7 @@ struct StoreIntegrationTests {
                                           secureSettingsStore: hostTestSecureSettingsStore())
             anthropicStore.scheduleBookingTestSeedSignedInOwner(subject: "user-anthropic", binding: "bind-anthropic")
             anthropicStore.coachOwnKeyOverride = (.anthropic, "test-anthropic-key")
+            expect(anthropicStore.grantAIConsent(.ownKey(.anthropic), surface: .coach), "10.13 Allow Anthropic")
 
             let reply = try await anthropicStore.sendCoachTurn(
                 history: [NativeCoachMessage(role: .user, text: "Help me price a job")], sourceIsInsightPrefill: false
@@ -5683,7 +5737,9 @@ struct StoreIntegrationTests {
             func makeCoachStore(
                 _ tag: String, onDevice: CoachFakeOnDevice?, loader: CoachRouteTestLoader,
                 recorder: RecordingAnalytics, keychain: HostInMemoryKeychain,
-                backendURL: URL? = URL(string: "https://backend.invalid")
+                backendURL: URL? = URL(string: "https://backend.invalid"),
+                consent: Bool = true,
+                advisory: (any NativeAdvisoryAITransport)? = nil
             ) throws -> AppStore {
                 let dir = FileManager.default.temporaryDirectory
                     .appendingPathComponent("tradeready-coach-tiers-\(tag)-\(UUID().uuidString)", isDirectory: true)
@@ -5700,6 +5756,7 @@ struct StoreIntegrationTests {
                         lockFile: dir.appendingPathComponent("app-group.lock")
                     ),
                     subscriptionService: StoreSubscriptionServiceStub(),
+                    advisoryAITransport: advisory,
                     // No generator on the transport: the store's
                     // `onDeviceCoach` parameter supplies it (the app's wiring).
                     coachTransport: NativeCoachTransport(
@@ -5711,6 +5768,14 @@ struct StoreIntegrationTests {
                     secureSettingsStore: NativeKeychainSecureSettingsStore(backend: keychain)
                 )
                 seed08Owner(store, subject: "user-coach-\(tag)", binding: "bind-coach-\(tag)")
+                // Consent spec 2026-10-16: these routing tests run with every
+                // recipient allowed; the AI consent block covers the refusals.
+                if consent {
+                    for recipient in [NativeAIRecipient.tradeReadyAI] + NativeAIProvider.allCases.map(NativeAIRecipient.ownKey) {
+                        expect(store.grantAIConsent(recipient, surface: .coach), "coach tiers (\(tag)): Allow \(recipient.storageID)")
+                    }
+                    recorder.calls.removeAll()
+                }
                 return store
             }
             func user(_ text: String) -> NativeCoachMessage { NativeCoachMessage(role: .user, text: text) }
@@ -6045,14 +6110,17 @@ struct StoreIntegrationTests {
                 expect(store.setAIProviderKey(.groq, entry: groqKey) == .saved(.groq)
                        && store.setAIProviderKey(.openai, entry: openaiKey) == .saved(.openai)
                        && store.setCoachProvider(.xai), "\(label): seed keys and a selection")
+                expect((try? keychain.read(key: "aiConsent")).flatMap { $0 } != nil, "\(label): sanity: a consent record is stored")
                 // A complex turn with no usable own key goes to the backend.
                 _ = try? await store.sendCoachTurn(history: [user("Can I deduct my truck on taxes?")], sourceIsInsightPrefill: false)
                 expect(store.coachConversationUsedBackend, "\(label): sanity: the conversation is sticky")
             }
             func expectOwnerAIStateGone(_ store: AppStore, _ keychain: HostInMemoryKeychain, _ label: String) {
-                for account in NativeAIProvider.allCases.map(\.secureAccount) + ["aiProvider"] {
+                for account in NativeAIProvider.allCases.map(\.secureAccount) + ["aiProvider", "aiConsent"] {
                     expect((try? keychain.read(key: account)) == .some(nil), "\(label): \(account) is wiped")
                 }
+                expect(store.aiConsentGrants.isEmpty && !store.isAIConsentGranted(.tradeReadyAI),
+                       "\(label): consent grants are gone")
                 expect(store.coachProviderSelection == nil, "\(label): the selection reads None")
                 expect(!store.coachConversationUsedBackend, "\(label): the sticky conversation ends")
             }
@@ -6067,6 +6135,8 @@ struct StoreIntegrationTests {
                 seed08Owner(store, subject: "user-coach-switch", binding: "bind-coach-switch")
                 expect(!store.coachConversationUsedBackend && store.coachProviderSelection == nil,
                        "account switch: even the same owner signing back in starts un-sticky with no selection")
+                expect(store.aiConsentGrants.isEmpty && store.coachConsentNeeded(history: [user("Can I deduct my truck on taxes?")]) == .tradeReadyAI,
+                       "account switch: consent is gone, so the next backend turn asks again")
             }
             do {
                 let keychain = HostInMemoryKeychain()
@@ -6096,6 +6166,323 @@ struct StoreIntegrationTests {
                     expect((try? keychain.read(key: account)) == .some(nil), "recovery dismiss: \(account) is wiped")
                 }
                 expect(!store.coachConversationUsedBackend, "recovery dismiss: the sticky conversation ends")
+            }
+
+            // MARK: AI data-sharing consent (consent spec 2026-10-16 §2.2, §4, §5, §8.1 store group)
+            do {
+                let anthropicKey = "sk-ant-" + String(repeating: "Qw9_", count: 10)
+                let receiptDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("tradeready-ai-consent-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: receiptDir, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: receiptDir) }
+                let receiptPath = receiptDir.appendingPathComponent("receipt.jpg")
+                try Data("receipt bytes".utf8).write(to: receiptPath)
+                let pricebookInput = NativePricebookAIInput(serviceName: "Panel swap")
+                func recipient(forHost host: String) -> NativeAIRecipient? {
+                    switch host {
+                    case "backend.invalid", ConsentAdvisoryTransport.backendHost: return .tradeReadyAI
+                    case "api.anthropic.com": return .ownKey(.anthropic)
+                    case "api.openai.com": return .ownKey(.openai)
+                    default: return nil
+                    }
+                }
+                func consentEvents(_ recorder: RecordingAnalytics) -> [[String: String]] {
+                    recorder.calls.filter { $0.event.hasPrefix("ai_consent_") }.map(\.properties)
+                }
+
+                // Recipient agreement (§2.2): for each feature × (own key
+                // selected / none) × (Anthropic key / none), the recipient the
+                // store asks about is the host the request then reaches once
+                // that recipient is allowed. On-device is unavailable so the
+                // coach's no-own-key route is the backend.
+                for ownSelected in [true, false] {
+                    for hasAnthropic in [true, false] {
+                        let label = "consent agreement (own \(ownSelected), anthropic \(hasAnthropic))"
+                        let fake = CoachFakeOnDevice()
+                        fake.isAvailable = false
+                        let loader = CoachRouteTestLoader()
+                        let advisory = ConsentAdvisoryTransport()
+                        let store = try makeCoachStore("agree", onDevice: fake, loader: loader, recorder: RecordingAnalytics(),
+                                                        keychain: HostInMemoryKeychain(), consent: false, advisory: advisory)
+                        if hasAnthropic {
+                            expect(store.setAIProviderKey(.anthropic, entry: anthropicKey) == .saved(.anthropic), "\(label): save Anthropic")
+                        }
+                        if ownSelected {
+                            expect(store.setAIProviderKey(.openai, entry: openaiKey) == .saved(.openai) && store.setCoachProvider(.openai),
+                                   "\(label): select OpenAI with a key")
+                        } else {
+                            expect(store.setCoachProvider(nil), "\(label): select None")
+                        }
+                        let expectedOwn: NativeAIRecipient = ownSelected ? .ownKey(.openai) : .tradeReadyAI
+                        let expectedAdvisory: NativeAIRecipient = hasAnthropic ? .ownKey(.anthropic) : .tradeReadyAI
+
+                        // Coach.
+                        let history = [user("Hi there")]
+                        let coachRecipient = store.coachConsentNeeded(history: history)
+                        expect(coachRecipient == expectedOwn, "\(label): coach asks about \(expectedOwn.storageID)")
+                        if let coachRecipient { expect(store.grantAIConsent(coachRecipient, surface: .coach), "\(label): coach Allow") }
+                        _ = try? await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                        expect(loader.hosts.count == 1 && recipient(forHost: loader.hosts[0]) == coachRecipient,
+                               "\(label): the coach request reached the recipient it asked about (\(loader.hosts))")
+
+                        // Campaign drafting.
+                        expect(store.aiConsentNeeded(for: .campaign) == nil, "\(label): campaign shares the coach's grant")
+                        _ = try? await store.sendCampaignDraftRequest(systemPrompt: "CAMPAIGN", userMessage: "Hi")
+                        expect(loader.hosts.count == 2 && recipient(forHost: loader.hosts[1]) == expectedOwn,
+                               "\(label): the campaign request reached \(expectedOwn.storageID)")
+
+                        // Receipt scan and pricebook.
+                        let advisoryRecipient = store.aiConsentNeeded(for: .receipt)
+                        let pricebookRecipient = store.aiConsentNeeded(for: .pricebook)
+                        expect((advisoryRecipient ?? .tradeReadyAI) == expectedAdvisory && pricebookRecipient == advisoryRecipient,
+                               "\(label): receipt and pricebook ask about \(expectedAdvisory.storageID) (or it is already allowed)")
+                        if let advisoryRecipient {
+                            expect(store.grantAIConsent(advisoryRecipient, surface: .receipt), "\(label): receipt Allow")
+                        }
+                        _ = await store.scanReceipt(receiptUri: receiptPath.path)
+                        expect(advisory.hosts.count == 1 && recipient(forHost: advisory.hosts[0]) == expectedAdvisory,
+                               "\(label): the receipt request reached \(expectedAdvisory.storageID) (\(advisory.hosts))")
+                        _ = await store.pricebookSuggestion(pricebookInput)
+                        if hasAnthropic {
+                            expect(advisory.hosts.count == 2 && recipient(forHost: advisory.hosts[1]) == expectedAdvisory,
+                                   "\(label): the pricebook request reached Anthropic")
+                        } else {
+                            // The host build has no backend URL, so the pricebook's
+                            // TradeReady AI leg makes no request (unchanged behaviour).
+                            expect(advisory.hosts.count == 1, "\(label): pricebook: no backend URL on host, no request")
+                        }
+                    }
+                }
+
+                // Coach without consent: the planned recipient is reported,
+                // a forced send throws before ai_chat_sent and any request;
+                // after Allow, one request.
+                do {
+                    let fake = CoachFakeOnDevice()
+                    fake.isAvailable = false
+                    let loader = CoachRouteTestLoader()
+                    let recorder = RecordingAnalytics()
+                    let store = try makeCoachStore("consent-coach", onDevice: fake, loader: loader, recorder: recorder,
+                                                    keychain: HostInMemoryKeychain(), consent: false)
+                    let history = [user("How's my month?")]
+                    expect(store.coachConsentNeeded(history: history) == .tradeReadyAI, "consent coach: TradeReady AI is needed")
+                    do {
+                        _ = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                        expect(false, "consent coach: a forced send throws")
+                    } catch let error as NativeCoachTransportError {
+                        expect(error == .consentRequired(.tradeReadyAI), "consent coach: consentRequired(TradeReady AI)")
+                    } catch {
+                        expect(false, "consent coach: wrong error \(error)")
+                    }
+                    expect(loader.hosts.isEmpty && events(recorder, "ai_chat_sent").isEmpty
+                           && events(recorder, "ai_chat_backend_used").isEmpty && !store.coachConversationUsedBackend,
+                           "consent coach: zero requests, no ai_chat_sent, not sticky")
+                    store.declineAIConsent(.tradeReadyAI, surface: .coach)
+                    expect(store.coachConsentNeeded(history: history) == .tradeReadyAI && consentEvents(recorder)
+                           == [["recipient": "tradeready_ai", "decision": "declined", "surface": "coach"]],
+                           "consent coach: Not now records nothing and emits declined")
+                    expect(store.grantAIConsent(.tradeReadyAI, surface: .coach), "consent coach: Allow")
+                    expect(store.coachConsentNeeded(history: history) == nil, "consent coach: nothing needed after Allow")
+                    let reply = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                    expect(reply.answeredBy == .backend && loader.hosts == ["backend.invalid"]
+                           && events(recorder, "ai_chat_sent").count == 1, "consent coach: after Allow, one request")
+
+                    // An own key selected is a different recipient: Allow for
+                    // TradeReady AI does not cover OpenAI (§7).
+                    expect(store.setAIProviderKey(.openai, entry: openaiKey) == .saved(.openai) && store.setCoachProvider(.openai),
+                           "consent coach: select OpenAI with a key")
+                    expect(store.coachConsentNeeded(history: history) == .ownKey(.openai), "consent coach: OpenAI needs its own Allow")
+                    do {
+                        _ = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                        expect(false, "consent coach: OpenAI without consent throws")
+                    } catch let error as NativeCoachTransportError {
+                        expect(error == .consentRequired(.ownKey(.openai)), "consent coach: consentRequired(OpenAI)")
+                    } catch {
+                        expect(false, "consent coach: wrong own-key error \(error)")
+                    }
+                    expect(loader.hosts == ["backend.invalid"] && events(recorder, "ai_chat_sent").count == 1,
+                           "consent coach: no OpenAI request and no ai_chat_sent")
+
+                    // Withdraw → the next use asks again; keys are untouched.
+                    expect(store.setCoachProvider(nil), "consent coach: back to None")
+                    expect(store.withdrawAIConsent(.tradeReadyAI), "consent coach: Withdraw TradeReady AI")
+                    expect(store.coachConsentNeeded(history: history) == .tradeReadyAI && store.aiConsentGrants.isEmpty,
+                           "consent coach: after Withdraw the next turn asks again")
+                    expect(store.aiProviderKeyIsSaved(.openai), "consent coach: withdrawing consent leaves keys alone")
+                    expect(store.withdrawAIConsent(.tradeReadyAI), "consent coach: withdrawing again is a no-op")
+                    expect(consentEvents(recorder).filter { $0.keys.count == 1 } == [["recipient": "tradeready_ai"]],
+                           "consent coach: one ai_consent_withdrawn")
+                    do {
+                        _ = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                        expect(false, "consent coach: a send after Withdraw throws")
+                    } catch {
+                        expect((error as? NativeCoachTransportError) == .consentRequired(.tradeReadyAI), "consent coach: consentRequired after Withdraw")
+                    }
+                    expect(loader.hosts.count == 1, "consent coach: no request after Withdraw")
+
+                    // Analytics carry only enum strings.
+                    let recipients = Set([NativeAIRecipient.tradeReadyAIStorageID] + NativeAIProvider.allCases.map(\.rawValue))
+                    let surfaces: Set<String> = ["coach", "coach_fallback", "campaign", "receipt", "pricebook"]
+                    expect(consentEvents(recorder).allSatisfy { properties in
+                        recipients.contains(properties["recipient"] ?? "")
+                            && (properties.count == 1
+                                || (properties.count == 3 && ["allowed", "declined"].contains(properties["decision"] ?? "")
+                                    && surfaces.contains(properties["surface"] ?? "")))
+                    }, "consent coach: consent events carry only enum strings (\(consentEvents(recorder)))")
+                }
+
+                // The on-device route needs no consent; its fallback does.
+                do {
+                    let fake = CoachFakeOnDevice()
+                    let loader = CoachRouteTestLoader()
+                    let recorder = RecordingAnalytics()
+                    let store = try makeCoachStore("consent-fallback", onDevice: fake, loader: loader, recorder: recorder,
+                                                    keychain: HostInMemoryKeychain(), consent: false)
+                    let history = [user("Hi there")]
+                    expect(store.coachConsentNeeded(history: history) == nil, "consent fallback: the on-device route needs no consent")
+                    let local = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                    expect(local.answeredBy == .onDevice && loader.hosts.isEmpty, "consent fallback: on-device answers with no grant")
+
+                    store.bumpCoachConversationGeneration()
+                    fake.error = NativeOnDeviceCoachError.doesNotFit
+                    do {
+                        _ = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                        expect(false, "consent fallback: an on-device failure without consent throws")
+                    } catch let error as NativeCoachTransportError {
+                        expect(error == .consentRequired(.tradeReadyAI), "consent fallback: consentRequired(TradeReady AI), unchanged")
+                    } catch {
+                        expect(false, "consent fallback: wrong error \(error)")
+                    }
+                    expect(fake.calls == 2 && loader.hosts.isEmpty, "consent fallback: zero backend requests")
+                    expect(store.coachConversationUsedBackend, "consent fallback: the conversation is sticky")
+                    expect(events(recorder, "ai_chat_backend_used").isEmpty, "consent fallback: no ai_chat_backend_used (nothing was sent)")
+                    expect(store.coachConsentNeeded(history: history) == .tradeReadyAI, "consent fallback: the retry would need TradeReady AI")
+                    expect(store.grantAIConsent(.tradeReadyAI, surface: .coachFallback), "consent fallback: Allow")
+                    let retry = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                    expect(retry.answeredBy == .backend && retry.fallback == nil && fake.calls == 2 && loader.hosts == ["backend.invalid"],
+                           "consent fallback: the retry goes straight to the backend (one request, no second on-device call)")
+                    expect(consentEvents(recorder) == [["recipient": "tradeready_ai", "decision": "allowed", "surface": "coach_fallback"]],
+                           "consent fallback: ai_consent_decided(allowed, coach_fallback)")
+                }
+
+                // Receipt, pricebook and campaign without consent: nil or
+                // failure and zero requests.
+                do {
+                    let loader = CoachRouteTestLoader()
+                    let advisory = ConsentAdvisoryTransport()
+                    let store = try makeCoachStore("consent-advisory", onDevice: CoachFakeOnDevice(), loader: loader,
+                                                    recorder: RecordingAnalytics(), keychain: HostInMemoryKeychain(),
+                                                    consent: false, advisory: advisory)
+                    // An explicit None, so a saved Anthropic key never becomes
+                    // the default selection for campaign drafting.
+                    expect(store.setCoachProvider(nil), "consent advisory: select None")
+                    expect(store.aiConsentNeeded(for: .receipt) == .tradeReadyAI && store.aiConsentNeeded(for: .pricebook) == .tradeReadyAI
+                           && store.aiConsentNeeded(for: .campaign) == .tradeReadyAI, "consent advisory: each feature names TradeReady AI")
+                    let scan = await store.scanReceipt(receiptUri: receiptPath.path)
+                    expect(scan == nil, "consent advisory: receipt → nil")
+                    expect(store.setAIProviderKey(.anthropic, entry: anthropicKey) == .saved(.anthropic), "consent advisory: save Anthropic")
+                    expect(store.aiConsentNeeded(for: .receipt) == .ownKey(.anthropic), "consent advisory: the key moves receipts to Anthropic")
+                    let suggestion = await store.pricebookSuggestion(pricebookInput)
+                    expect(suggestion == nil, "consent advisory: pricebook → nil")
+                    let anthropicScan = await store.scanReceipt(receiptUri: receiptPath.path)
+                    expect(anthropicScan == nil && advisory.hosts.isEmpty, "consent advisory: zero advisory requests")
+                    do {
+                        _ = try await store.sendCampaignDraftRequest(systemPrompt: "CAMPAIGN", userMessage: "Hi")
+                        expect(false, "consent advisory: campaign throws")
+                    } catch {
+                        expect((error as? NativeCoachTransportError) == .consentRequired(.tradeReadyAI), "consent advisory: campaign consentRequired")
+                    }
+                    let draft = await store.draftCampaignMessage(
+                        brief: NativeCampaignDrafting.Brief(goal: .tuneUp, tone: .friendly, kind: .text, details: ""), bookingLinkReady: false
+                    )
+                    expect(draft.source == .template && draft.notice == NativeCampaignDrafting.fallbackNotice && loader.hosts.isEmpty,
+                           "consent advisory: draftCampaignMessage falls back to the template with zero requests")
+                }
+
+                // Owner binding: grants are the verified owner's only, and a
+                // missing owner refuses them. Remove all keys keeps TradeReady AI.
+                do {
+                    let keychain = HostInMemoryKeychain()
+                    let recorder = RecordingAnalytics()
+                    let store = try makeCoachStore("consent-owner", onDevice: CoachFakeOnDevice(), loader: CoachRouteTestLoader(),
+                                                    recorder: recorder, keychain: keychain, consent: false)
+                    let grantedAt = Date(timeIntervalSince1970: 1_790_000_000)
+                    expect(store.grantAIConsent(.tradeReadyAI, surface: .receipt, now: grantedAt)
+                           && store.grantAIConsent(.ownKey(.openai), surface: .campaign, now: grantedAt.addingTimeInterval(1))
+                           && store.grantAIConsent(.ownKey(.anthropic), surface: .pricebook, now: grantedAt.addingTimeInterval(2)),
+                           "consent owner: three grants")
+                    expect(store.aiConsentGrants == [
+                        NativeAIConsentGrant(recipient: .tradeReadyAI, grantedAt: grantedAt),
+                        NativeAIConsentGrant(recipient: .ownKey(.openai), grantedAt: grantedAt.addingTimeInterval(1)),
+                        NativeAIConsentGrant(recipient: .ownKey(.anthropic), grantedAt: grantedAt.addingTimeInterval(2)),
+                    ], "consent owner: aiConsentGrants lists them oldest first")
+                    expect(store.setAIProviderKey(.openai, entry: openaiKey) == .saved(.openai), "consent owner: save a key")
+                    expect(store.removeAllAIProviderKeys(), "consent owner: Remove all succeeds")
+                    expect(store.aiConsentGrants.map(\.recipient) == [.tradeReadyAI],
+                           "consent owner: Remove all keeps the TradeReady AI grant and drops every own-key grant")
+
+                    store.scheduleBookingTestSeedSignedInOwner(subject: "user-consent-other", binding: "bind-consent-other")
+                    expect(store.aiConsentGrants.isEmpty && !store.isAIConsentGranted(.tradeReadyAI),
+                           "consent owner: another owner reads no consent")
+                    store.scheduleBookingTestClearOwner()
+                    let eventsBefore = consentEvents(recorder).count
+                    expect(!store.grantAIConsent(.tradeReadyAI, surface: .coach) && !store.withdrawAIConsent(.tradeReadyAI),
+                           "consent owner: no verified owner → grants and withdrawals are refused")
+                    expect(consentEvents(recorder).count == eventsBefore && !store.isAIConsentGranted(.tradeReadyAI),
+                           "consent owner: nothing emitted, and consent reads as not granted")
+                }
+
+                // Signed out (no verified owner): a grant could never succeed,
+                // so nothing asks, and every path fails as it does today with
+                // zero requests — even with session bytes available.
+                do {
+                    let fake = CoachFakeOnDevice()
+                    fake.isAvailable = false
+                    let loader = CoachRouteTestLoader()
+                    let advisory = ConsentAdvisoryTransport()
+                    let recorder = RecordingAnalytics()
+                    let store = try makeCoachStore("consent-signed-out", onDevice: fake, loader: loader, recorder: recorder,
+                                                    keychain: HostInMemoryKeychain(), consent: false, advisory: advisory)
+                    store.scheduleBookingTestClearOwner()
+                    expect(store.scheduleBookingSessionOverride != nil, "signed out: sanity: session bytes are still on hand")
+                    let history = [user("How's my month?")]
+                    expect(store.coachConsentNeeded(history: history) == nil
+                           && [NativeAIFeature.coach, .coachFallback, .campaign, .receipt, .pricebook].allSatisfy { store.aiConsentNeeded(for: $0) == nil },
+                           "signed out: no consent is asked for")
+                    do {
+                        _ = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                        expect(false, "signed out: the coach send throws")
+                    } catch {
+                        expect((error as? NativeCoachTransportError) == .signInRequired, "signed out: coach → signInRequired (got \(error))")
+                    }
+                    expect(events(recorder, "ai_chat_sent").count == 1 && events(recorder, "ai_chat_backend_used").isEmpty,
+                           "signed out: ai_chat_sent fires as before, no ai_chat_backend_used")
+                    // The on-device fallback fails the same way.
+                    fake.isAvailable = true
+                    fake.error = NativeOnDeviceCoachError.doesNotFit
+                    do {
+                        _ = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                        expect(false, "signed out: the fallback throws")
+                    } catch {
+                        expect((error as? NativeCoachTransportError) == .signInRequired, "signed out: fallback → signInRequired (got \(error))")
+                    }
+                    expect(fake.calls == 1 && !store.coachConversationUsedBackend, "signed out: the fallback is not sticky")
+                    do {
+                        _ = try await store.sendCampaignDraftRequest(systemPrompt: "CAMPAIGN", userMessage: "Hi")
+                        expect(false, "signed out: campaign throws")
+                    } catch {
+                        expect((error as? NativeCoachTransportError) == .signInRequired, "signed out: campaign → signInRequired (got \(error))")
+                    }
+                    let draft = await store.draftCampaignMessage(
+                        brief: NativeCampaignDrafting.Brief(goal: .tuneUp, tone: .friendly, kind: .text, details: ""), bookingLinkReady: false
+                    )
+                    let scan = await store.scanReceipt(receiptUri: receiptPath.path)
+                    let suggestion = await store.pricebookSuggestion(pricebookInput)
+                    expect(draft.source == .template && scan == nil && suggestion == nil,
+                           "signed out: campaign template, receipt nil, pricebook nil")
+                    expect(loader.hosts.isEmpty && advisory.hosts.isEmpty, "signed out: zero requests on every path")
+                    expect(consentEvents(recorder).isEmpty, "signed out: no consent event")
+                }
             }
         }
 

@@ -23,6 +23,14 @@ private struct NativeJobMutationWriteFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// One "AI DATA SHARING" row in Settings › AI Assistant (consent spec
+/// 2026-10-16 §4.4): a recipient the owner allowed, and when.
+struct NativeAIConsentGrant: Identifiable, Equatable {
+    let recipient: NativeAIRecipient
+    let grantedAt: Date
+    var id: String { recipient.storageID }
+}
+
 enum LegacyLaunchMigrationNotice: Identifiable, Equatable {
     case migrated(count: Int, adoptedPhotos: Int, deferredPhotos: Int)
     case conflict
@@ -5491,21 +5499,37 @@ final class AppStore: ObservableObject {
     /// else the backend `/api/ai-chat`. Never the on-device tier (coach spec
     /// 2026-10-16 §13: campaigns are out of scope), so the route is computed
     /// with on-device unavailable; no new provider or model.
+    ///
+    /// Consent spec 2026-10-16 §4.3 second line: without the owner's grant for
+    /// the route's recipient this throws `consentRequired(recipient)` before
+    /// any request. With no consent owner no session is sent, so the backend
+    /// fails with `signInRequired` (or `backendNotConfigured`) before any
+    /// request, as when signed out.
     func sendCampaignDraftRequest(systemPrompt: String, userMessage: String) async throws -> String {
+        let route = campaignDraftRoute()
+        if let recipient = aiConsentMissing(for: Self.aiRecipient(for: route)) {
+            throw NativeCoachTransportError.consentRequired(recipient)
+        }
+        return try await coachTransport.sendMessage(
+            route: route,
+            messages: [NativeCoachMessage(role: .user, text: userMessage)],
+            systemPrompt: systemPrompt,
+            sessionBytes: aiConsentOwnerBinding == nil ? nil : scheduleBookingSessionBytes(explicit: nil)
+        ).text
+    }
+
+    /// The route `sendCampaignDraftRequest` sends along, and the input its
+    /// consent recipient is computed from (consent spec §2.2): the selected
+    /// own provider with a saved key, else the backend.
+    private func campaignDraftRoute() -> NativeCoachRoute {
         let own = coachOwnKey()
-        let route = NativeCoachTransport.route(
+        return NativeCoachTransport.route(
             ownProvider: own.provider,
             ownKey: own.key,
             onDeviceAvailable: false,
             gateSaysComplex: false,
             conversationUsedBackend: false
         )
-        return try await coachTransport.sendMessage(
-            route: route,
-            messages: [NativeCoachMessage(role: .user, text: userMessage)],
-            systemPrompt: systemPrompt,
-            sessionBytes: scheduleBookingSessionBytes(explicit: nil)
-        ).text
     }
 
     /// Applies only the direct, one-step lifecycle actions whose dependent
@@ -13377,18 +13401,171 @@ extension AppStore {
     }
 
     /// Spec §3.5 "Remove all keys": every provider's key and the selection.
-    /// Refused (false) while keys cannot change; a Keychain failure is false
-    /// too, after every account was attempted.
+    /// Consent spec 2026-10-16 §2.3: also every own-key consent grant; the
+    /// TradeReady AI grant stays. Refused (false) while keys cannot change; a
+    /// Keychain failure is false too, after every account (and the consent
+    /// record) was attempted.
     @discardableResult
     func removeAllAIProviderKeys() -> Bool {
-        guard canChangeAIProviderKeys else { return false }
+        guard canChangeAIProviderKeys, let ownerBinding = verifiedAccountBinding else { return false }
+        defer { objectWillChange.send() }
+        var succeeded = true
+        do { try secureSettingsStore.clearAllAIProviderKeys() } catch { succeeded = false }
+        let record = secureSettingsStore.readAIConsent(ownerBinding: ownerBinding)
+        if record != nil {
+            do {
+                if let remaining = NativeAIConsent.clearingOwnKeyGrants(from: record) {
+                    if remaining != record { try secureSettingsStore.saveAIConsent(remaining, ownerBinding: ownerBinding) }
+                } else {
+                    try secureSettingsStore.clearAIConsent()
+                }
+            } catch {
+                succeeded = false
+            }
+        }
+        return succeeded
+    }
+
+    // MARK: AI data-sharing consent (consent spec 2026-10-16 §2, §4, §5)
+
+    /// The recipient a coach-transport route sends to (§2.2): an own key's
+    /// provider, TradeReady AI for the backend, and nobody up front for the
+    /// on-device tier (its fallback is guarded by `backendAllowed`, §4.2).
+    /// Shared by the coach and campaign drafting, so the recipient is always
+    /// computed from the very route the request is sent along.
+    static func aiRecipient(for route: NativeCoachRoute) -> NativeAIRecipient? {
+        switch route {
+        case .ownKey(let provider, _): return .ownKey(provider)
+        case .backend: return .tradeReadyAI
+        case .onDevice: return nil
+        }
+    }
+
+    /// Receipt scan and pricebook (§2.2): a saved Anthropic key sends straight
+    /// to Anthropic, otherwise to TradeReady AI. Same test as
+    /// `NativeReceiptOCR.extractReceipt` / `NativePricebookAI.suggestion`, fed
+    /// the same key read those requests are given.
+    static func advisoryAIRecipient(anthropicKey: String?) -> NativeAIRecipient {
+        if let anthropicKey, !anthropicKey.isEmpty { return .ownKey(.anthropic) }
+        return .tradeReadyAI
+    }
+
+    /// The owner consent is asked of: the verified owner, unless the AI-key
+    /// boundary wipe is pending (the stored items may be the previous
+    /// owner's). Nil means there is no consent owner (signed out, or a wipe
+    /// pending): a grant could never succeed, so nothing asks for one, and no
+    /// AI request leaves the device either — keys read as absent, the coach
+    /// and campaign drafting send no session, and receipt/pricebook return nil
+    /// — so each path fails with its existing error and makes no request.
+    private var aiConsentOwnerBinding: String? {
+        guard let ownerBinding = verifiedAccountBinding, !isBoundaryStepPending(.aiKeyWipe) else { return nil }
+        return ownerBinding
+    }
+
+    /// The consent owner's record. Nil with no consent owner, or when the
+    /// stored record is another owner's or unreadable; every recipient then
+    /// reads as not granted.
+    private var aiConsentRecord: NativeAIConsentRecord? {
+        guard let ownerBinding = aiConsentOwnerBinding else { return nil }
+        return secureSettingsStore.readAIConsent(ownerBinding: ownerBinding)
+    }
+
+    /// `recipient` when a consent owner exists and has not allowed it, else
+    /// nil (no recipient, already allowed, or no consent owner to ask). The
+    /// one test behind every pre-check and second-line guard.
+    private func aiConsentMissing(for recipient: NativeAIRecipient?) -> NativeAIRecipient? {
+        guard let recipient, aiConsentOwnerBinding != nil, !isAIConsentGranted(recipient) else { return nil }
+        return recipient
+    }
+
+    /// Whether the verified owner has allowed sending to `recipient` (current
+    /// consent version only).
+    func isAIConsentGranted(_ recipient: NativeAIRecipient) -> Bool {
+        NativeAIConsent.isGranted(recipient, in: aiConsentRecord)
+    }
+
+    /// §4.1 pre-send check for `CoachView.send()`: the recipient the next turn
+    /// would go to when the owner has not allowed it, else nil. `history` is
+    /// what `sendCoachTurn` would be given (including the pending user
+    /// message), and the route is computed exactly as `sendCoachTurn` does
+    /// (selection, key, tier availability, gate, sticky). The on-device route
+    /// answers nil: nothing leaves the phone up front. Nil too with no
+    /// consent owner (`aiConsentOwnerBinding`). Pure.
+    func coachConsentNeeded(history: [NativeCoachMessage]) -> NativeAIRecipient? {
+        aiConsentMissing(for: Self.aiRecipient(for: plannedCoachTurn(history: history).route))
+    }
+
+    /// §4.3 pre-action check for campaign drafting, receipt scan and the
+    /// pricebook suggestion: the recipient that action would send to when the
+    /// owner has not allowed it, else nil. `.coach` answers for a simple turn
+    /// of the current conversation (`CoachView` uses
+    /// `coachConsentNeeded(history:)` with the real text); `.coachFallback`
+    /// answers for TradeReady AI. Nil with no consent owner.
+    func aiConsentNeeded(for feature: NativeAIFeature) -> NativeAIRecipient? {
+        switch feature {
+        case .coach: return coachConsentNeeded(history: [])
+        case .coachFallback: return aiConsentMissing(for: .tradeReadyAI)
+        case .campaign: return aiConsentMissing(for: Self.aiRecipient(for: campaignDraftRoute()))
+        case .receipt, .pricebook: return aiConsentMissing(for: Self.advisoryAIRecipient(anthropicKey: advisoryAnthropicKey))
+        }
+    }
+
+    /// Settings › AI Assistant "AI DATA SHARING" rows (§4.4): the verified
+    /// owner's current grants, oldest first. Empty with no verified owner.
+    var aiConsentGrants: [NativeAIConsentGrant] {
+        NativeAIConsent.grants(in: aiConsentRecord).map {
+            NativeAIConsentGrant(recipient: $0.recipient, grantedAt: $0.date)
+        }
+    }
+
+    /// The consent sheet's Allow (§3, §4): records the grant for the verified
+    /// owner, then emits `ai_consent_decided(allowed)` (§5). Refused (false,
+    /// nothing saved or emitted) with no verified owner or while keys cannot
+    /// change (an account boundary), and false when the Keychain write fails.
+    @discardableResult
+    func grantAIConsent(_ recipient: NativeAIRecipient, surface: NativeAIFeature, now: Date = Date()) -> Bool {
+        guard canChangeAIProviderKeys, let ownerBinding = verifiedAccountBinding else { return false }
+        let record = NativeAIConsent.granting(
+            recipient, at: now, to: secureSettingsStore.readAIConsent(ownerBinding: ownerBinding)
+        )
         defer { objectWillChange.send() }
         do {
-            try secureSettingsStore.clearAllAIProviderKeys()
-            return true
+            try secureSettingsStore.saveAIConsent(record, ownerBinding: ownerBinding)
         } catch {
             return false
         }
+        emitAnalytics(.aiConsentDecided(recipient: recipient.storageID, decision: "allowed", surface: surface.rawValue))
+        return true
+    }
+
+    /// The consent sheet's "Not now" (or a dismissal): records nothing and
+    /// emits `ai_consent_decided(declined)` (§5).
+    func declineAIConsent(_ recipient: NativeAIRecipient, surface: NativeAIFeature) {
+        emitAnalytics(.aiConsentDecided(recipient: recipient.storageID, decision: "declined", surface: surface.rawValue))
+    }
+
+    /// Settings' Withdraw (§4.4): removes the verified owner's grant for
+    /// `recipient` and emits `ai_consent_withdrawn` (§5). Withdrawing a
+    /// recipient with no grant changes and emits nothing (true). Refused
+    /// (false) like `grantAIConsent`; false when the Keychain write fails.
+    /// Keys are untouched (§2.3).
+    @discardableResult
+    func withdrawAIConsent(_ recipient: NativeAIRecipient) -> Bool {
+        guard canChangeAIProviderKeys, let ownerBinding = verifiedAccountBinding else { return false }
+        let record = secureSettingsStore.readAIConsent(ownerBinding: ownerBinding)
+        guard NativeAIConsent.isGranted(recipient, in: record) else { return true }
+        defer { objectWillChange.send() }
+        do {
+            if let remaining = NativeAIConsent.withdrawing(recipient, from: record) {
+                try secureSettingsStore.saveAIConsent(remaining, ownerBinding: ownerBinding)
+            } else {
+                try secureSettingsStore.clearAIConsent()
+            }
+        } catch {
+            return false
+        }
+        emitAnalytics(.aiConsentWithdrawn(recipient: recipient.storageID))
+        return true
     }
 
     /// The coach's own-key provider selection for the verified owner (spec
@@ -13493,10 +13670,16 @@ extension AppStore {
     /// Advisory receipt extraction. NEVER throws and never writes: nil means the
     /// editor keeps manual entry untouched. The blocking transport call runs off
     /// the main actor so a slow network cannot freeze the sheet.
+    ///
+    /// Consent spec 2026-10-16 §4.3 second line: nil, with no request, when the
+    /// owner has not allowed the recipient this key read sends to, and with
+    /// no consent owner (signed out: today's nil, never a request).
     func scanReceipt(receiptUri: String) async -> NativeReceiptScanResult? {
+        let anthropicKey = advisoryAnthropicKey
+        guard aiConsentOwnerBinding != nil,
+              aiConsentMissing(for: Self.advisoryAIRecipient(anthropicKey: anthropicKey)) == nil else { return nil }
         guard let dataUri = receiptDataUri(receiptUri: receiptUri) else { return nil }
         let transport = advisoryAITransport
-        let anthropicKey = advisoryAnthropicKey
         return await Task.detached(priority: .userInitiated) {
             NativeReceiptOCR.extractReceipt(
                 dataUri: dataUri, anthropicKey: anthropicKey, transport: transport
@@ -13518,9 +13701,15 @@ extension AppStore {
     /// Advisory pricebook suggestion (P4). NEVER throws and never writes: nil is
     /// the typed "no suggestion" the panel shows as unavailable. The blocking
     /// transport call runs off the main actor.
+    ///
+    /// Consent spec 2026-10-16 §4.3 second line: nil, with no request, when the
+    /// owner has not allowed the recipient this key read sends to, and with
+    /// no consent owner (signed out: today's nil, never a request).
     func pricebookSuggestion(_ input: NativePricebookAIInput) async -> NativeAIPricingSuggestion? {
-        let transport = advisoryAITransport
         let anthropicKey = advisoryAnthropicKey
+        guard aiConsentOwnerBinding != nil,
+              aiConsentMissing(for: Self.advisoryAIRecipient(anthropicKey: anthropicKey)) == nil else { return nil }
+        let transport = advisoryAITransport
         let backendAvailable = BuildEnvironment.backendBaseURL != nil
         return await Task.detached(priority: .userInitiated) {
             NativePricebookAI.suggestion(
@@ -14130,11 +14319,28 @@ extension AppStore {
     /// the planned route and fires before the network await (RN parity);
     /// `ai_chat_backend_used` fires once when the backend is called without an
     /// own provider. The system prompt is the same for every tier.
+    ///
+    /// Consent spec 2026-10-16 §4.1/§4.2: a route whose recipient the owner
+    /// has not allowed throws `consentRequired(recipient)` before
+    /// `ai_chat_sent` and before any request (the second line behind
+    /// `coachConsentNeeded`). An on-device route passes `backendAllowed` (the
+    /// TradeReady AI grant) to the transport; when its fallback is refused for
+    /// lack of consent the conversation is marked sticky (on-device already
+    /// failed for it) and `consentRequired` is rethrown unchanged, so the
+    /// retry after Allow goes straight to the backend.
+    ///
+    /// With no consent owner (signed out, or a wipe pending) nothing asks:
+    /// the turn runs as before but sends no session, so a backend route or
+    /// fallback fails with `signInRequired` / `backendNotConfigured` before
+    /// any request, and own keys already read as absent.
     func sendCoachTurn(history: [NativeCoachMessage], sourceIsInsightPrefill: Bool) async throws -> NativeCoachReply {
         let ticket = coachConversationTicket()
-        let latest = history.last(where: { $0.role == .user })?.text ?? ""
-        let rule = NativeCoachComplexity.classify(latest: latest, priorMessageCount: max(0, history.count - 1))
-        let route = coachRoute(gateSaysComplex: rule != nil, conversationUsedBackend: coachConversationUsedBackend)
+        let (route, rule) = plannedCoachTurn(history: history)
+        if let recipient = aiConsentMissing(for: Self.aiRecipient(for: route)) {
+            throw NativeCoachTransportError.consentRequired(recipient)
+        }
+        let hasConsentOwner = aiConsentOwnerBinding != nil
+        let backendAllowed = !hasConsentOwner || isAIConsentGranted(.tradeReadyAI)
         emitAnalytics(.aiChatSent(
             sourceIsInsightPrefill ? .insightPrefill : .organic,
             provider: NativeCoachProvider(route: route).analyticsName
@@ -14149,7 +14355,7 @@ extension AppStore {
         // already established (falls back to the real Keychain read when no
         // override is set) rather than reading the Keychain directly, so host
         // tests never depend on live system Keychain state.
-        let sessionBytes = scheduleBookingSessionBytes(explicit: nil)
+        let sessionBytes = hasConsentOwner ? scheduleBookingSessionBytes(explicit: nil) : nil
         // A backend request that was attempted counts (event and sticky)
         // whether or not it then succeeds. One that never left the device
         // (no backend URL, or no session: thrown before any network call)
@@ -14172,8 +14378,14 @@ extension AppStore {
                 shouldContinue: { [weak self] in
                     guard let self else { return false }
                     return await MainActor.run { self.coachReplyStillValid(ticket) }
-                }
+                },
+                backendAllowed: backendAllowed
             )
+        } catch NativeCoachTransportError.consentRequired(let recipient) {
+            // §4.2: on-device failed and TradeReady AI is not allowed, so no
+            // backend request was made. No `ai_chat_backend_used`; sticky only.
+            markCoachConversationUsedBackend(ticket)
+            throw NativeCoachTransportError.consentRequired(recipient)
         } catch let fallback as NativeCoachFallbackBackendError {
             // On-device failed and the backend fallback then threw: the
             // backend was still called unless it failed its preconditions.
@@ -14236,6 +14448,16 @@ extension AppStore {
         if let coachOwnKeyOverride { return coachOwnKeyOverride }
         guard let selection = coachProviderSelection else { return (nil, "") }
         return (selection, advisoryAIKey(selection) ?? "")
+    }
+
+    /// The route and complexity-gate rule `sendCoachTurn` uses for `history`
+    /// (which includes the just-appended user message), shared with
+    /// `coachConsentNeeded(history:)` so the consent check and the send can
+    /// never disagree.
+    private func plannedCoachTurn(history: [NativeCoachMessage]) -> (route: NativeCoachRoute, rule: NativeCoachComplexityRule?) {
+        let latest = history.last(where: { $0.role == .user })?.text ?? ""
+        let rule = NativeCoachComplexity.classify(latest: latest, priorMessageCount: max(0, history.count - 1))
+        return (coachRoute(gateSaysComplex: rule != nil, conversationUsedBackend: coachConversationUsedBackend), rule)
     }
 
     /// The §2.1 route for the current owner, tier availability and the given
