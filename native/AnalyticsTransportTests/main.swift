@@ -616,8 +616,9 @@ struct AnalyticsTransportTests {
         store.trackInsightCoachOpened(insight)
         store.trackInsightReasonViewed(insight)
         store.trackSetupChecklistTaskOpened(.rate)
-        // The coach turn emits before its send; signed out, the backend send
-        // fails with no network request.
+        // The coach turn emits `ai_chat_sent` before its send; signed out, the
+        // backend send fails before any network request, so no
+        // `ai_chat_backend_used` follows (coach spec review F2).
         _ = try? await store.sendCoachTurn(history: [NativeCoachMessage(role: .user, text: "Hi")], sourceIsInsightPrefill: true)
         _ = try? await store.sendCoachTurn(history: [NativeCoachMessage(role: .user, text: "Hi")], sourceIsInsightPrefill: false)
         store.trackTodayInsightsShownIfNeeded([insight])
@@ -627,9 +628,7 @@ struct AnalyticsTransportTests {
             .capture("insight_reason_viewed", ["kind": "due_soon"]),
             .capture("setup_checklist_task_opened", ["task": "rate"]),
             .capture("ai_chat_sent", ["source": "insight_prefill", "provider": "backend"]),
-            .capture("ai_chat_backend_used", ["reason": "unavailable"]),
             .capture("ai_chat_sent", ["source": "organic", "provider": "backend"]),
-            .capture("ai_chat_backend_used", ["reason": "unavailable"]),
             // Task 11.08: string arrays, no longer comma-joined strings.
             .capture("insight_shown", ["kinds": ["due_soon"], "ids": ["due_soon:inv-1"]]),
         ], "AppStore: call sites emit through the transport")

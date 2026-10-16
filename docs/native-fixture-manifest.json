@@ -109,7 +109,7 @@
    "testSources": [
     {
      "path": "native/AnalyticsTransportTests",
-     "sha256": "6b3bcc318bdede53ce918189818790289f957c2b966dfc07914ea58890400c81"
+     "sha256": "cd441fded79c4afc5efd03085d8c75019425d3ff4e5fdcbf3c5852047f211963"
     }
    ],
    "fixtures": []

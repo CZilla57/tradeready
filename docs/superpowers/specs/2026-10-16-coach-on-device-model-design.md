@@ -526,3 +526,55 @@ Checked against the providers' own docs before Wave 1. These override the §3.1 
 - **Body quirks become data.** Each catalog entry carries: the token-field name, whether `temperature` is sent, and a fixed extra-body dictionary (the `reasoning_effort`/`thinking` keys above).
 - **Responses are parsed from `choices[0].message.content` only.** `reasoning_content` is ignored, and an empty `content` is `emptyResponse`.
 - **The undocumented key prefixes are tunable.** If a provider issues a new format, the Save button rejects the key with the prefix message. The fix is one constant plus, if needed, one redaction prefix.
+
+### 14.3 What was built (2026-10-16)
+
+Built on the local branch `feat/coach-ai-providers` (native only), following `docs/superpowers/plans/2026-10-16-coach-ai-providers-implementation-plan.md`. Each wave was built on its own branch and merged with `--no-ff`. The plan's ledger has the per-step record.
+
+- **Catalog** `NativeAIProvider.swift`: seven providers with §14.2 facts. Body quirks are data, including `extraBody`.
+- **Gate** `Domain/NativeCoachComplexity.swift`, runner `run-coach-complexity-tests.sh`. Terms also match inflected forms (`s`/`es`/`d`/`ed`/`ing`), so "prices" and "charged" match. Leading list markers are not counted as figures, so a numbered question list reads as `multiPart`, not `math`.
+- **Transport:**
+  - `route(...)` takes `gateSaysComplex: Bool`, so the transport has no dependency on the gate file.
+  - `sendChatCompletions` serves every non-Anthropic provider. The Groq request body is unchanged from master.
+  - On-device → backend fallback runs under a 45 s hang guard. Cancellation never falls back.
+  - A `shouldContinue` check before the fallback stops a backend call after an account boundary (review F3).
+  - `NativeCoachFallbackBackendError` carries the fallback reason when the backend then also fails.
+- **Adapter** `NativeOnDeviceCoachModel.swift`:
+  - prior turns go in through `Transcript`, not a flattened block;
+  - runtime context overflow maps to `doesNotFit`;
+  - error mapping covers both the iOS 26 and iOS 27 types;
+  - `NativeOnDeviceCoachFactory.liveIfAvailable()` is called only from `TradeReadyNativeApp.swift`.
+- **Key layer:**
+  - per-provider Keychain accounts plus an owner-tagged `aiProvider` selection, where an explicit None is stored as an empty item;
+  - the default selection comes from RN-era keys;
+  - Remove all;
+  - `xai-` added to the redaction prefixes;
+  - every boundary path wipes all seven keys and the selection;
+  - account deletion re-reads every account to confirm it is gone (review F6);
+  - DeepSeek and Kimi reject `sk-ant-`/`sk-or-` keys, as OpenAI does (review F5).
+- **AppStore:**
+  - `sendCoachTurn(history:sourceIsInsightPrefill:) -> NativeCoachReply`;
+  - sticky backend is set only when a backend request is actually attempted (review F2);
+  - `ai_chat_sent` fires before the await. `ai_chat_backend_used` fires after the backend call and is skipped for `backendNotConfigured`/`signInRequired`;
+  - `ai_provider_selected` fires only on a real change (review F4);
+  - campaign drafting uses the selected own key, else the backend, and never on-device (recorded in the campaigns spec §6.2).
+- **UI:**
+  - Settings: a picker (None plus seven, each with a "Key saved" badge), one key card, Remove all with a confirmation, and route-aware PROVIDER and PRIVACY copy. When the selected provider has no key, the copy names the tier actually used (review F1).
+  - Coach: a reply caption, "Answered on this device" or "via <provider>". It is not part of the copied text.
+- **Test adjustments outside the spec's code map:**
+  - the analytics catalog count is 56;
+  - Phase 11 `nativeOnlyEvents` includes the two new events;
+  - the accessibility audit's in-row destructive count is 27 (for Remove all);
+  - the `AppStore` convenience init keeps `analytics:` first, because three source checks pin the entry point to `AppStore(analytics:`.
+
+**Reviews:**
+- Opus full-diff review: 0 high, 1 medium, 3 low findings and a stale Anthropic hint.
+- Fable credential review: 0 high or medium, 2 low.
+- All were fixed (F1–F7) and re-tested.
+
+**Still open:**
+- Every §9.3 device row (runsheet AI-6 to AI-20), including live requests with real keys, which you run.
+- The quality check that tunes the gate.
+- Whether the App Store privacy label needs a change for user-chosen providers (§12 D9), which is yours to decide.
+- Gemini is deferred (§14.2).
+- `ai_chat_sent.provider` still records the planned route.
