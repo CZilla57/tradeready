@@ -307,7 +307,7 @@ These are already written into the spec. Record them in spec §14 at close.
 | 4A Settings UI | Sonnet | done | Merged. Picker (None + 7, "Key saved" badges), one key card, Remove all with confirmation, route-aware PRIVACY copy. a11y audit in-row destructive count 26→27 for Remove all (review in Wave 6). ai-provider-key 1861/1861, a11y 2300/2300, layout 1113/1113 |
 | 4B caption | Haiku | done | Merged. answeredBy on transcript messages (in memory); caption hidden from copy and folded into the a11y label. Orchestrator added caption-helper test to coach-transport runner (+NativeCoachTranscript, NativeChatMarkdown). a11y 2297/2297, layout 1113/1113 |
 | 5 verification | orchestrator (+ Haiku smoke) | running | |
-| 6 review + fixes | Opus, Fable, Sonnet | not started | |
+| 6 review + fixes | Opus, Fable, Sonnet | running | Opus: 0 high; 1 medium (privacy copy names wrong recipient when selected provider has no key), 3 low (sticky without a backend request; fallback after account boundary; duplicate ai_provider_selected), stale Anthropic hint. Fable: 0 high/medium; 2 low (deepseek/kimi accept sk-ant-/sk-or-; deletion wipe lacks verification read). All 7 sent to a Sonnet fix agent (worktree `coach-ai-providers-fixes`). Campaigns spec §6.2 note added by orchestrator |
 | 7 close | orchestrator | not started | |
 
 ## Agent brief template
