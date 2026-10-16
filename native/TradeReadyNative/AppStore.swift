@@ -13408,6 +13408,8 @@ extension AppStore {
     @discardableResult
     func setCoachProvider(_ provider: NativeAIProvider?) -> Bool {
         guard canChangeAIProviderKeys, let ownerBinding = verifiedAccountBinding else { return false }
+        // Re-picking the stored selection changes nothing and emits nothing.
+        if secureSettingsStore.storedAIProviderSelection(ownerBinding: ownerBinding) == .some(provider) { return true }
         defer { objectWillChange.send() }
         do {
             try secureSettingsStore.saveAIProviderSelection(provider, ownerBinding: ownerBinding)
@@ -14148,31 +14150,54 @@ extension AppStore {
         // override is set) rather than reading the Keychain directly, so host
         // tests never depend on live system Keychain state.
         let sessionBytes = scheduleBookingSessionBytes(explicit: nil)
-        // A backend route is attempted from here on, so it counts (event and
-        // sticky) whether or not the backend call then succeeds.
-        if case .backend(let reason) = route {
-            emitAnalytics(.aiChatBackendUsed(
+        // A backend request that was attempted counts (event and sticky)
+        // whether or not it then succeeds. One that never left the device
+        // (no backend URL, or no session: thrown before any network call)
+        // does not (final review F2).
+        let recordBackendRoute = {
+            guard case .backend(let reason) = route else { return }
+            self.emitAnalytics(.aiChatBackendUsed(
                 reason: reason.rawValue,
                 detail: reason == .complex ? rule?.rawValue : nil
             ))
-            markCoachConversationUsedBackend(ticket)
+            self.markCoachConversationUsedBackend(ticket)
         }
         let reply: NativeCoachReply
         do {
             reply = try await coachTransport.sendMessage(
-                route: route, messages: history, systemPrompt: systemPrompt, sessionBytes: sessionBytes
+                route: route, messages: history, systemPrompt: systemPrompt, sessionBytes: sessionBytes,
+                // F3: an account boundary or "New chat" during on-device
+                // generation must not fall back to the backend with the old
+                // owner's session token and business summary.
+                shouldContinue: { [weak self] in
+                    guard let self else { return false }
+                    return await MainActor.run { self.coachReplyStillValid(ticket) }
+                }
             )
         } catch let fallback as NativeCoachFallbackBackendError {
             // On-device failed and the backend fallback then threw: the
-            // backend was still called. The caller sees the backend error
-            // exactly as a backend route would throw it.
-            recordCoachOnDeviceFallback(fallback.reason, ticket: ticket)
+            // backend was still called unless it failed its preconditions.
+            // The caller sees the backend error exactly as a backend route
+            // would throw it.
+            if !Self.isCoachBackendPreconditionFailure(fallback.underlying) {
+                recordCoachOnDeviceFallback(fallback.reason, ticket: ticket)
+            }
             throw fallback.underlying
+        } catch {
+            if !Self.isCoachBackendPreconditionFailure(error) { recordBackendRoute() }
+            throw error
         }
+        recordBackendRoute()
         if case .onDevice = route, reply.answeredBy == .backend {
             recordCoachOnDeviceFallback(reply.fallback ?? .other, ticket: ticket)
         }
         return reply
+    }
+
+    /// `sendBackend`'s two failures thrown before any network call.
+    private static func isCoachBackendPreconditionFailure(_ error: Error) -> Bool {
+        guard let transportError = error as? NativeCoachTransportError else { return false }
+        return transportError == .backendNotConfigured || transportError == .signInRequired
     }
 
     /// An on-device turn fell back to the backend (§5.4): one

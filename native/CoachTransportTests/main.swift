@@ -63,7 +63,10 @@ private func testProviderPrecedence() {
     expectEqual(own.selectedWithoutKey, nil, "row 1: the key is set")
     let noKey = NativeCoachProviderSummary(route: .onDevice, selection: .xai)
     expectEqual(noKey.service, "xAI (Grok)", "row 2: the selected provider is named")
-    expectEqual(noKey.connection, "Key not set — using the options below", "row 2: key-not-set connection")
+    expectEqual(noKey.connection, "Key not set — using Apple Intelligence on this device", "row 2: key-not-set connection names the on-device tier")
+    let noKeyBackend = NativeCoachProviderSummary(route: .backend(.complex), selection: .xai)
+    expectEqual(noKeyBackend.connection, "Key not set — using TradeReady AI", "row 2: key-not-set connection names the backend tier")
+    expectEqual(noKeyBackend.selectedWithoutKey, .xai, "row 2: backend variant still flags the selection")
     expectEqual(noKey.selectedWithoutKey, .xai, "row 2: flags the selection without a key")
     expectEqual(noKey.analyticsName, "on_device", "row 2: analytics follows the route, not the selection")
     let onDevice = NativeCoachProviderSummary(route: .onDevice, selection: nil)
@@ -881,6 +884,51 @@ private func testCancellationDuringOnDeviceDoesNotFallBack() async {
 testProviderPrecedence()
 testRouteTable()
 
+private func testShouldContinueGuardsFallback() async {
+    // Failure, then the guard says stop: no backend request, CancellationError.
+    for mode in [FakeOnDevice.Mode.throwing(NativeOnDeviceCoachError.doesNotFit), .reply("  ")] {
+        let fake = FakeOnDevice(mode)
+        let loader = FakeLoader()
+        loader.responseData = Data("{\"text\":\"backend\"}".utf8)
+        let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
+        do {
+            _ = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
+                                                shouldContinue: { false })
+            failures += 1; print("FAIL: shouldContinue false should throw")
+        } catch is CancellationError {
+        } catch { failures += 1; print("FAIL: shouldContinue false threw \(error), not CancellationError") }
+        expectEqual(loader.requestCount, 0, "shouldContinue false: no backend request")
+        expectEqual(fake.calls, 1, "shouldContinue false: the on-device model ran once")
+    }
+    // The unavailable-tier fallback is guarded the same way.
+    let gone = FakeOnDevice(.reply("x"))
+    gone.available = false
+    let loaderGone = FakeLoader()
+    let transportGone = NativeCoachTransport(backendBaseURL: backendURL, loader: loaderGone, onDevice: gone)
+    do {
+        _ = try await transportGone.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
+                                                shouldContinue: { false })
+        failures += 1; print("FAIL: vanished tier + shouldContinue false should throw")
+    } catch is CancellationError {
+    } catch { failures += 1; print("FAIL: vanished tier threw \(error)") }
+    expectEqual(loaderGone.requestCount, 0, "vanished tier + shouldContinue false: no backend request")
+    // True (and the default) still fall back.
+    let fake = FakeOnDevice(.throwing(NativeOnDeviceCoachError.doesNotFit))
+    let loader = FakeLoader()
+    loader.responseData = Data("{\"text\":\"backend\"}".utf8)
+    let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
+    let reply = try? await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
+                                                 shouldContinue: { true })
+    expectEqual(reply?.answeredBy, .backend, "shouldContinue true: falls back as before")
+    expectEqual(loader.requestCount, 1, "shouldContinue true: one backend request")
+    // A successful on-device answer never consults the guard.
+    let ok = FakeOnDevice(.reply("fine"))
+    let okTransport = NativeCoachTransport(backendBaseURL: backendURL, loader: FakeLoader(), onDevice: ok)
+    let okReply = try? await okTransport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session,
+                                                     shouldContinue: { false })
+    expectEqual(okReply?.answeredBy, .onDevice, "an on-device success is returned even if the guard would say stop")
+}
+
 let group = DispatchGroup()
 group.enter()
 Task {
@@ -916,6 +964,7 @@ Task {
     await testOnDeviceUnavailableFallsBack()
     await testBackendErrorAfterFallbackSurfaces()
     await testCancellationDuringOnDeviceDoesNotFallBack()
+    await testShouldContinueGuardsFallback()
     group.leave()
 }
 group.wait()

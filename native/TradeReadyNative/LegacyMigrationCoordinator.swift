@@ -117,9 +117,22 @@ struct NativeKeychainBackend: NativeSecureKeyValueBacking {
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw NativeSecureSettingsStoreError.writeFailed(key: Self.service, status: status)
         }
+        // A delete status alone is not proof: read every account the account
+        // wipe names and fail if any item survived (final review F6).
+        try Self.verifyAccountsRemoved(NativeKeychainSecureSettingsStore.clearAccountValueAccounts, read: read(key:))
         #else
         throw NativeSecureSettingsStoreError.unavailable
         #endif
+    }
+
+    /// Throws `verificationFailed` for the first of `accounts` that still
+    /// reads a value.
+    static func verifyAccountsRemoved(_ accounts: [String], read: (String) throws -> Data?) throws {
+        for key in accounts {
+            guard try read(key) == nil else {
+                throw NativeSecureSettingsStoreError.verificationFailed(key: key)
+            }
+        }
     }
 }
 

@@ -739,7 +739,7 @@ struct AISettings: View {
             }
             Section("PROVIDER") { LabeledContent("Service", value: provider.service); LabeledContent("Connection", value: provider.connection) }
             Section("PRIVACY") {
-                Text(NativeAIProviderKeyPolicy.privacyText(for: Self.privacyRoute(provider.provider))).font(.caption).foregroundStyle(.secondary)
+                Text(NativeAIProviderKeyPolicy.privacyText(for: NativeAIProviderKeyPolicy.privacyRoute(for: provider))).font(.caption).foregroundStyle(.secondary)
                 Text(NativeAIProviderKeyPolicy.credentialsNeverInBusinessFileNote).font(.caption).foregroundStyle(.secondary)
             }
         })
@@ -756,14 +756,6 @@ struct AISettings: View {
         .onAppear(perform: refreshProviderState)
         .onChange(of: store.isAccountBoundaryCleanupPending) { _, _ in refreshProviderState() }
         .nativeAnalyticsScreen(.settingsAI)
-    }
-
-    private static func privacyRoute(_ provider: NativeCoachProvider) -> NativeAIProviderKeyPolicy.PrivacyRoute {
-        switch provider {
-        case .ownKey(let own): return .ownProvider(own)
-        case .onDevice: return .onDevice
-        case .backend: return .backend
-        }
     }
 
     /// Keychain reads happen here, never in `body` (Phase 12 L205.g).

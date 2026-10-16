@@ -80,7 +80,8 @@ enum NativeCoachProvider: Equatable, Sendable {
 /// routing can never disagree. Never carries the key itself.
 struct NativeCoachProviderSummary: Equatable, Sendable {
     static let ownKeyConnection = "Your API key on this device"
-    static let keyNotSetConnection = "Key not set — using the options below"
+    static let keyNotSetOnDeviceConnection = "Key not set — using Apple Intelligence on this device"
+    static let keyNotSetBackendConnection = "Key not set — using TradeReady AI"
     static let onDeviceService = "Apple Intelligence (on this device)"
     static let onDeviceConnection = "Pricing, tax and longer questions use TradeReady AI"
     static let backendService = "TradeReady AI"
@@ -109,7 +110,13 @@ struct NativeCoachProviderSummary: Equatable, Sendable {
         if let selection {
             selectedWithoutKey = selection
             service = selection.displayName
-            connection = Self.keyNotSetConnection
+            // The Connection row names the tier actually used, never the
+            // unkeyed provider (final review F1).
+            if case .onDevice = provider {
+                connection = Self.keyNotSetOnDeviceConnection
+            } else {
+                connection = Self.keyNotSetBackendConnection
+            }
             return
         }
         selectedWithoutKey = nil
@@ -293,11 +300,18 @@ struct NativeCoachTransport: Sendable {
     /// Own-key errors propagate (no fallback). An on-device failure of any
     /// kind except cancellation falls back to the backend with the same
     /// messages and system prompt; backend errors surface as today.
+    ///
+    /// `shouldContinue` is asked immediately before the on-device -> backend
+    /// fallback; when it answers false (an account boundary or "New chat"
+    /// moved on while the on-device model ran) the transport throws
+    /// `CancellationError` and makes no backend request, so the previous
+    /// owner's session token and business summary are never sent.
     func sendMessage(
         route: NativeCoachRoute,
         messages: [NativeCoachMessage],
         systemPrompt: String?,
-        sessionBytes: Data?
+        sessionBytes: Data?,
+        shouldContinue: @Sendable () async -> Bool = { true }
     ) async throws -> NativeCoachReply {
         switch route {
         case .ownKey(let provider, let key):
@@ -316,7 +330,7 @@ struct NativeCoachTransport: Sendable {
             guard let generator = onDevice, generator.isAvailable else {
                 // Routed on-device but the tier vanished (or was never
                 // injected): not a generation failure, so `.other`.
-                return try await backendFallback(.other, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+                return try await backendFallback(.other, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue)
             }
             let reason: NativeCoachFallbackReason
             do {
@@ -331,7 +345,7 @@ struct NativeCoachTransport: Sendable {
                 reason = Self.fallbackReason(for: error)
             }
             try Task.checkCancellation()
-            return try await backendFallback(reason, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+            return try await backendFallback(reason, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue)
         }
     }
 
@@ -343,8 +357,10 @@ struct NativeCoachTransport: Sendable {
         _ reason: NativeCoachFallbackReason,
         messages: [NativeCoachMessage],
         systemPrompt: String?,
-        sessionBytes: Data?
+        sessionBytes: Data?,
+        shouldContinue: @Sendable () async -> Bool
     ) async throws -> NativeCoachReply {
+        guard await shouldContinue() else { throw CancellationError() }
         let text: String
         do {
             text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
