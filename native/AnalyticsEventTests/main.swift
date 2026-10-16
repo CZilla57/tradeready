@@ -165,6 +165,13 @@ struct AnalyticsEventTests {
     static let everyEvent: [NativeAnalyticsEvent] = [
         .aiChatSent(.insightPrefill, provider: "backend"),
         .aiChatSent(.organic, provider: "anthropic"),
+        .aiChatSent(.organic, provider: "on_device"),
+        .aiChatSent(.insightPrefill, provider: "openai"),
+        .aiChatBackendUsed(reason: "unavailable", detail: nil),
+        .aiChatBackendUsed(reason: "complex", detail: "pricing"),
+        .aiChatBackendUsed(reason: "on_device_failed", detail: "timeout"),
+        .aiProviderSelected("none"),
+        .aiProviderSelected("kimi"),
         // Phase 23 (open API §9): scope count only.
         .apiKeyCreated(scopeCount: 4),
         .apiKeyRevoked(scopeCount: 5),
@@ -250,8 +257,9 @@ struct AnalyticsEventTests {
             expect(false, "catalog: the embedded §9.5 fixture parses")
             return
         }
-        // 54: Phase 23 adds api_key_created and api_key_revoked.
-        expectEqual(catalog.events.count, 54, "catalog: 54 events")
+        // 56: Phase 23 adds api_key_created and api_key_revoked; the coach
+        // own-key work adds ai_chat_backend_used and ai_provider_selected.
+        expectEqual(catalog.events.count, 56, "catalog: 56 events")
         expectEqual(Set(everyEvent.map(\.name)), Set(catalog.events.keys),
                     "catalog: a typed constructor exists for every event name, and no other name")
 
