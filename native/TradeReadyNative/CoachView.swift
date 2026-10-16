@@ -220,7 +220,10 @@ struct CoachView: View {
                     history: history.map { NativeCoachMessage(role: $0.role == .user ? .user : .assistant, text: $0.text) },
                     sourceIsInsightPrefill: sourceIsInsightPrefill
                 )
-                outcome = NativeCoachTranscriptMessage(id: UUID().uuidString, role: .assistant, text: reply.text)
+                outcome = NativeCoachTranscriptMessage(
+                    id: UUID().uuidString, role: .assistant, text: reply.text,
+                    answeredBy: reply.answeredBy
+                )
             } catch let error as NativeCoachTransportError {
                 outcome = NativeCoachTranscriptMessage(
                     id: UUID().uuidString, role: .assistant,
