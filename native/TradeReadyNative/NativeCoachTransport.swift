@@ -313,8 +313,9 @@ struct NativeCoachTransport: Sendable {
     /// `CancellationError` and makes no backend request, so the previous
     /// owner's session token and business summary are never sent.
     ///
-    /// `backendAllowed` is checked right after `shouldContinue` at the same
-    /// fallback point: when false the transport throws
+    /// `backendAllowed` is evaluated right after `shouldContinue` at the same
+    /// fallback point, so a withdrawal made while the on-device model ran is
+    /// honoured (never a snapshot taken at turn start): when it answers false the transport throws
     /// `NativeCoachTransportError.consentRequired(.tradeReadyAI)` (unwrapped,
     /// since no backend call happened) and makes no backend request. Own-key
     /// and plain `.backend` routes ignore it; the store pre-checks those.
@@ -324,7 +325,7 @@ struct NativeCoachTransport: Sendable {
         systemPrompt: String?,
         sessionBytes: Data?,
         shouldContinue: @Sendable () async -> Bool = { true },
-        backendAllowed: Bool = true
+        backendAllowed: @Sendable () async -> Bool = { true }
     ) async throws -> NativeCoachReply {
         switch route {
         case .ownKey(let provider, let key):
@@ -372,10 +373,10 @@ struct NativeCoachTransport: Sendable {
         systemPrompt: String?,
         sessionBytes: Data?,
         shouldContinue: @Sendable () async -> Bool,
-        backendAllowed: Bool
+        backendAllowed: @Sendable () async -> Bool
     ) async throws -> NativeCoachReply {
         guard await shouldContinue() else { throw CancellationError() }
-        guard backendAllowed else { throw NativeCoachTransportError.consentRequired(.tradeReadyAI) }
+        guard await backendAllowed() else { throw NativeCoachTransportError.consentRequired(.tradeReadyAI) }
         let text: String
         do {
             text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)

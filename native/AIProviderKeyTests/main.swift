@@ -2133,6 +2133,25 @@ func testConsentStore() {
     backend.values["aiConsent"] = sealedItem("", binding: owner)
     expectEqual(store.readAIConsent(ownerBinding: owner), nil, "an empty tagged item reads nil")
 
+    // readAIConsentState tells absent from unreadable (fail-closed withdrawal).
+    backend.values["aiConsent"] = nil
+    expectEqual(store.readAIConsentState(ownerBinding: owner), .absent, "state: no item is absent")
+    expectEqual(store.readAIConsentState(ownerBinding: nil), .absent, "state: no verified owner is absent")
+    do { try store.saveAIConsent(record, ownerBinding: owner) } catch { expect(false, "state save: \(error)") }
+    expectEqual(store.readAIConsentState(ownerBinding: owner), .record(record), "state: a readable record")
+    backend.failRead = true
+    expectEqual(store.readAIConsentState(ownerBinding: owner), .unreadable, "state: a Keychain read error is unreadable")
+    expectEqual(store.readAIConsent(ownerBinding: owner), nil, "…and the nil-returning read still reads nil")
+    backend.failRead = false
+    backend.values["aiConsent"] = Data("not json at all".utf8)
+    expectEqual(store.readAIConsentState(ownerBinding: owner), .unreadable, "state: corrupt bytes are unreadable")
+    backend.values["aiConsent"] = Data(#"{"version":1,"granted":{"tradeready_ai":0}}"#.utf8)
+    expectEqual(store.readAIConsentState(ownerBinding: owner), .unreadable, "state: an untagged record is unreadable")
+    backend.values["aiConsent"] = sealedItem("{not valid json", binding: owner)
+    expectEqual(store.readAIConsentState(ownerBinding: owner), .unreadable, "state: a tagged item with corrupt JSON is unreadable")
+    backend.values["aiConsent"] = sealedItem(#"{"version":"one"}"#, binding: owner)
+    expectEqual(store.readAIConsentState(ownerBinding: owner), .unreadable, "state: a tagged item with the wrong shape is unreadable")
+
     // clearAIConsent removes only the consent item.
     do {
         try store.saveAIConsent(record, ownerBinding: owner)
