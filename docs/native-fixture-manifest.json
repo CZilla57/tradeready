@@ -1077,7 +1077,7 @@
    "testSources": [
     {
      "path": "native/LegacyMigrationRetentionTests",
-     "sha256": "afa82e76af85e3d7e423292e79afda837672b524470ce8a3686de7c0ff57d571"
+     "sha256": "92274aebd1c0a72627b7dd27e4bc26113d172ccfb2878d666faa5deb4cb1786b"
     }
    ],
    "fixtures": []
