@@ -491,11 +491,11 @@
   },
   "coach-transport": {
    "script": "native/run-coach-transport-tests.sh",
-   "scriptSha256": "02ef817507168532cb80402c8b6604d9d59ae84b63229dc0ab1a8af06c57e00e",
+   "scriptSha256": "0b6a82fca1d8a81d5f630a39277b6ef923a7137e891b4f918f0e5438e4a0a770",
    "testSources": [
     {
      "path": "native/CoachTransportTests",
-     "sha256": "f9dbc5968f880e78820c62f0868dd30ab5cbc3852ffa7fbf151738229fb5c424"
+     "sha256": "f4b4098e538afa3923ab24d3ac1eb24ca64207fb7b855ab73be0036e84d54c3d"
     }
    ],
    "fixtures": []
