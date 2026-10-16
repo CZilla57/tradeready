@@ -296,12 +296,12 @@ These are already written into the spec. Record them in spec §14 at close.
 | 0.1 setup | orchestrator | done | Worktree `.claude/worktrees/coach-ai-providers` on `feat/coach-ai-providers` from master d5aa1133; spec+plan committed 63c6381d |
 | 0.2 baseline | Haiku | done | All 12 runners green incl. accessibility-audit (2288/2288) and layout-metrics (1110/1110) — Wave 4 must add no failures. Two spec line drifts fixed (CoachView :79, SettingsView :709) |
 | 0.3 provider facts | Haiku | done | Spec §14.1; orchestrator verified gaps → §14.2 (Gemini deferred: AQ. keys; reasoning off via extra body; kimi-k2.6; openrouter/auto). Commit e04543bb |
-| 1 contracts | Sonnet | running | Worktree `coach-ai-providers-contracts` |
+| 1 contracts | Sonnet | done | ea92c04d; merged with gate at bde0df5f; coach-transport, ai-provider-key, phase10, store-integration green; iOS 17 typecheck clean |
 | 2A gate | Sonnet | done | Branch `feat/coach-ai-providers-gate` 5bb83385; inflection suffixes + list-marker fix added in follow-up; runner green (orchestrator re-ran) |
-| 2B key layer | Sonnet | not started | |
-| 2C transport | Sonnet | not started | |
-| 2D adapter | Sonnet | not started | |
-| 2E analytics + docs | Haiku | not started | |
+| 2B key layer | Sonnet | running | worktree `coach-ai-providers-keys` |
+| 2C transport | Sonnet | running | worktree `coach-ai-providers-transport` |
+| 2D adapter | Sonnet | running | worktree `coach-ai-providers-adapter` |
+| 2E analytics + docs | Haiku | running | worktree `coach-ai-providers-analytics` |
 | merge + compile | orchestrator | not started | |
 | 3 AppStore integration | Opus | not started | |
 | 4A Settings UI | Sonnet | not started | |
