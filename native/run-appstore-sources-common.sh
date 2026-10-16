@@ -47,6 +47,11 @@
 # EventKit adapter compiles on the host but host tests inject a fake) and the
 # Worker transport; `NativeCalendarSyncStore.swift` extends AppStore.
 #
+# Coach own-key providers and on-device tier (spec 2026-10-16): AppStore runs
+# the complexity gate (`Domain/NativeCoachComplexity.swift`). The FoundationModels
+# adapter (`NativeOnDeviceCoachModel.swift`) is never listed: host tests inject
+# a fake `NativeOnDeviceCoachGenerating`.
+#
 # Phase 19 (e-signatures): AppStore builds every approval snapshot through
 # `NativeESignatureStore.swift` (an AppStore extension, after AppStore.swift),
 # which needs the pure `Domain/NativeESignature.swift` and the signed-record
@@ -164,6 +169,7 @@ $ROOT_DIR/native/TradeReadyNative/Domain/NativeCoachPrompt.swift
 $ROOT_DIR/native/TradeReadyNative/Domain/NativeCoachQuickPrompts.swift
 $ROOT_DIR/native/TradeReadyNative/Domain/NativeChatMarkdown.swift
 $ROOT_DIR/native/TradeReadyNative/Domain/NativeCoachTranscript.swift
+$ROOT_DIR/native/TradeReadyNative/Domain/NativeCoachComplexity.swift
 $ROOT_DIR/native/TradeReadyNative/NativeCoachTransport.swift
 $ROOT_DIR/native/TradeReadyNative/NativeReceiptOCR.swift
 $ROOT_DIR/native/TradeReadyNative/NativePricebookAI.swift

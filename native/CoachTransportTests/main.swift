@@ -46,24 +46,35 @@ private func messages(_ n: Int) -> [NativeCoachMessage] {
     (0..<n).map { NativeCoachMessage(role: $0 % 2 == 0 ? .user : .assistant, text: "msg-\($0)") }
 }
 
-// MARK: - Provider precedence
+// MARK: - Provider summary (§2.1, §3.5)
 
 private func testProviderPrecedence() {
-    expectEqual(
-        NativeCoachTransport.provider(anthropicKey: "ak", groqKey: "gk"),
-        .anthropic(apiKey: "ak"),
-        "an Anthropic key wins over a Groq key"
-    )
-    expectEqual(
-        NativeCoachTransport.provider(anthropicKey: "", groqKey: "gk"),
-        .groq(apiKey: "gk"),
-        "a Groq key is used when there is no Anthropic key"
-    )
-    expectEqual(
-        NativeCoachTransport.provider(anthropicKey: "", groqKey: ""),
-        .backend,
-        "the backend proxy is the fallback when neither key is set"
-    )
+    // The analytics name and the summary are derived from the route only.
+    expectEqual(NativeCoachProvider(route: .ownKey(.openai, apiKey: "sk-x")), .ownKey(.openai), "own-key route → own provider")
+    expectEqual(NativeCoachProvider(route: .onDevice), .onDevice, "on-device route → on-device")
+    expectEqual(NativeCoachProvider(route: .backend(.sticky)), .backend, "backend route → backend")
+    expectEqual(NativeCoachProvider(route: .ownKey(.groq, apiKey: "gsk")).analyticsName, "groq", "own provider analytics name is its raw value")
+    expectEqual(NativeCoachProvider.onDevice.analyticsName, "on_device", "on-device analytics name")
+    expectEqual(NativeCoachProvider.backend.analyticsName, "backend", "backend analytics name")
+
+    let own = NativeCoachProviderSummary(route: .ownKey(.anthropic, apiKey: "sk-ant-secret"), selection: .anthropic)
+    expectEqual(own.service, "Anthropic (Claude)", "row 1: own provider service is its display name")
+    expectEqual(own.connection, "Your API key on this device", "row 1: own provider connection")
+    expectEqual(own.selectedWithoutKey, nil, "row 1: the key is set")
+    let noKey = NativeCoachProviderSummary(route: .onDevice, selection: .xai)
+    expectEqual(noKey.service, "xAI (Grok)", "row 2: the selected provider is named")
+    expectEqual(noKey.connection, "Key not set — using the options below", "row 2: key-not-set connection")
+    expectEqual(noKey.selectedWithoutKey, .xai, "row 2: flags the selection without a key")
+    expectEqual(noKey.analyticsName, "on_device", "row 2: analytics follows the route, not the selection")
+    let onDevice = NativeCoachProviderSummary(route: .onDevice, selection: nil)
+    expectEqual(onDevice.service, "Apple Intelligence (on this device)", "row 3: on-device service")
+    expectEqual(onDevice.connection, "Pricing, tax and longer questions use TradeReady AI", "row 3: on-device connection")
+    let backend = NativeCoachProviderSummary(route: .backend(.unavailable), selection: nil)
+    expectEqual(backend.service, "TradeReady AI", "row 4: backend service")
+    expectEqual(backend.connection, "Backend managed", "row 4: backend connection")
+    expectEqual(backend.analyticsName, "backend", "row 4: backend analytics name")
+    let summaries = [own, noKey, onDevice, backend]
+    expect(summaries.allSatisfy { !"\($0)".contains("sk-ant-secret") }, "a summary never carries the key")
 }
 
 // MARK: - Anthropic transport
@@ -95,8 +106,8 @@ private func testAnthropicMissingKey() async {
         _ = try await transport.sendClaude(messages: messages(1), systemPrompt: nil, apiKey: "")
         failures += 1; print("FAIL: an empty Anthropic key should throw")
     } catch let error as NativeCoachTransportError {
-        expectEqual(error, .missingAnthropicKey, "missing Anthropic key is typed")
-        expectEqual(error.message, "No AI key set. Add your Anthropic API key in Settings → AI Assistant.", "matches RN's exact copy")
+        expectEqual(error, .missingKey(.anthropic), "missing Anthropic key is typed")
+        expectEqual(error.message, "No AI key set. Add your Anthropic (Claude) API key in Settings → AI Assistant.", "names the provider's display name (§3.4)")
     } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
 }
 
@@ -195,7 +206,7 @@ private func testGroqMissingKey() async {
         _ = try await transport.sendGroq(messages: messages(1), systemPrompt: nil, apiKey: "")
         failures += 1; print("FAIL: an empty Groq key should throw")
     } catch let error as NativeCoachTransportError {
-        expectEqual(error, .missingGroqKey, "missing Groq key is typed")
+        expectEqual(error, .missingKey(.groq), "missing Groq key is typed")
         expectEqual(error.message, "No AI key set. Add your Groq API key in Settings → AI Assistant.", "matches RN's exact copy")
     } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
 }
@@ -367,10 +378,10 @@ private func testSendMessageRouting() async {
     let transport = NativeCoachTransport(backendBaseURL: URL(string: "https://worker.test")!, loader: loader)
     do {
         let reply = try await transport.sendMessage(
-            messages: messages(1), systemPrompt: nil,
-            anthropicKey: "sk-ant", groqKey: "gsk", sessionBytes: nil
+            route: .ownKey(.anthropic, apiKey: "sk-ant"), messages: messages(1), systemPrompt: nil, sessionBytes: nil
         )
-        expectEqual(reply, "routed-anthropic", "sendMessage prefers the Anthropic key")
+        expectEqual(reply.text, "routed-anthropic", "sendMessage sends an Anthropic own-key route to Anthropic")
+        expectEqual(reply.answeredBy, .ownKey(.anthropic), "the reply names the own provider")
         expect(loader.lastRequest?.url?.host == "api.anthropic.com", "the request actually went to Anthropic")
     } catch { failures += 1; print("FAIL: routing should not throw — \(error)") }
 }
@@ -408,8 +419,8 @@ private func testKeyNeverLeaks() async {
     } catch { failures += 1 }
 
     // Missing-key messages are static copy, not an echo of any attempted value.
-    let missingAnthropic = NativeCoachTransportError.missingAnthropicKey.message
-    let missingGroq = NativeCoachTransportError.missingGroqKey.message
+    let missingAnthropic = NativeCoachTransportError.missingKey(.anthropic).message
+    let missingGroq = NativeCoachTransportError.missingKey(.groq).message
     expect(!missingAnthropic.contains(secretAnthropic) && !missingAnthropic.contains(secretGroq), "missing-key copy carries no key")
     expect(!missingGroq.contains(secretAnthropic) && !missingGroq.contains(secretGroq), "missing-key copy carries no key")
 
@@ -793,11 +804,37 @@ private func testBackendErrorAfterFallbackSurfaces() async {
     do {
         _ = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session)
         failures += 1; print("FAIL: a backend error after fallback should throw")
-    } catch let error as NativeCoachTransportError {
-        expectEqual(error, .providerError("slow down"), "backend errors surface as today")
+    } catch let error as NativeCoachFallbackBackendError {
+        expectEqual(error.reason, .empty, "the wrapper names why on-device was skipped")
+        expectEqual(error.underlying as? NativeCoachTransportError, .providerError("slow down"),
+                    "the backend error is carried unchanged, as today")
     } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
     expectEqual(fake.calls, 1, "no on-device retry after a backend failure")
     expectEqual(loader.requestCount, 1, "no second backend request")
+
+    // On-device does not fit, then the backend returns 500.
+    let fake500 = FakeOnDevice(.throwing(NativeOnDeviceCoachError.doesNotFit))
+    let loader500 = FakeLoader()
+    loader500.status = 500
+    loader500.responseData = Data()
+    let transport500 = NativeCoachTransport(backendBaseURL: backendURL, loader: loader500, onDevice: fake500)
+    do {
+        _ = try await transport500.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: "SYS", sessionBytes: session)
+        failures += 1; print("FAIL: a backend 500 after fallback should throw")
+    } catch let error as NativeCoachFallbackBackendError {
+        expectEqual(error.reason, .context, "500 after doesNotFit: reason is context")
+        expectEqual(error.underlying as? NativeCoachTransportError, .providerError("AI error"),
+                    "500 after doesNotFit: the underlying error is the plain transport error")
+    } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
+    expectEqual(loader500.requestCount, 1, "500 after doesNotFit: exactly one backend request")
+
+    // A plain backend route's error is never wrapped.
+    do {
+        _ = try await transport500.sendMessage(route: .backend(.complex), messages: messages(1), systemPrompt: "SYS", sessionBytes: session)
+        failures += 1; print("FAIL: a backend-route 500 should throw")
+    } catch let error as NativeCoachTransportError {
+        expectEqual(error, .providerError("AI error"), "a backend route throws the plain transport error")
+    } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
 }
 
 private func testCancellationDuringOnDeviceDoesNotFallBack() async {

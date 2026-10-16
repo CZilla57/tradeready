@@ -679,8 +679,8 @@ struct AppearanceSettings: View {
 /// unpersisted `@State` nothing read (RN's SettingsAIScreen has no such
 /// control) while the coach always sends the business summary — a false
 /// privacy control, so it is removed and the privacy copy says what is sent.
-/// The provider rows come from `AppStore.coachProviderSummary`, the same
-/// precedence the coach transport routes by.
+/// The provider rows come from `AppStore.coachProviderSummary`, built from
+/// the same route the coach sends by.
 ///
 /// Task 11.15: RN's "Advanced" switch reveals Groq and Anthropic key entry
 /// (secure fields, RN copy). Keys go only to the Keychain through
@@ -690,6 +690,8 @@ struct AISettings: View {
     @EnvironmentObject private var store: AppStore
     /// RN `useState(false)`: Advanced starts collapsed on every visit.
     @State private var showAdvanced = false
+    /// RN's two key cards, in RN order (the Groq card, then the Anthropic card).
+    private static let keyCardProviders: [NativeAIProvider] = [.groq, .anthropic]
     var body: some View {
         let provider = store.coachProviderSummary
         SettingsPage(title: "AI Assistant", content: Group {
@@ -700,8 +702,22 @@ struct AISettings: View {
                     .accessibilityLabel(NativeAIProviderKeyPolicy.advancedAccessibilityLabel)
             }
             if showAdvanced {
-                ForEach(NativeAIProviderKeyKind.allCases, id: \.self) { kind in
-                    AIProviderKeySection(kind: kind)
+                // Coach spec 2026-10-16 §3.2: the coach uses the selected
+                // provider (Wave 4A replaces this with the full picker).
+                Section {
+                    Picker("Your provider", selection: Binding(
+                        get: { store.coachProviderSelection },
+                        set: { store.setCoachProvider($0) }
+                    )) {
+                        Text("None").tag(NativeAIProvider?.none)
+                        ForEach(Self.keyCardProviders, id: \.self) { provider in
+                            Text(provider.displayName).tag(Optional(provider))
+                        }
+                    }
+                    .accessibilityLabel("Your AI provider")
+                }
+                ForEach(Self.keyCardProviders, id: \.self) { provider in
+                    AIProviderKeySection(provider: provider)
                 }
             }
             Section("PROVIDER") { LabeledContent("Service", value: provider.service); LabeledContent("Connection", value: provider.connection) }
@@ -718,31 +734,31 @@ struct AISettings: View {
 /// until Save; a completed save or remove empties the field.
 private struct AIProviderKeySection: View {
     @EnvironmentObject private var store: AppStore
-    let kind: NativeAIProviderKeyKind
+    let provider: NativeAIProvider
     @State private var entry = ""
-    @State private var feedback: NativeAIProviderKeyChange?
+    @State private var feedback: NativeAIKeyChange?
     /// Phase 12 (L205.g): read from the Keychain on appear, after a save or
     /// remove, and when a boundary step starts or finishes — never in `body`.
     @State private var state: NativeAIProviderKeyPolicy.SavedState?
 
     var body: some View {
         Section {
-            Text(kind.hint).font(.caption).foregroundStyle(.secondary)
+            Text(provider.hint).font(.caption).foregroundStyle(.secondary)
             LabeledContent(
-                NativeAIProviderKeyPolicy.statusTitle(for: kind),
+                NativeAIProviderKeyPolicy.statusTitle(for: provider),
                 value: state.map(NativeAIProviderKeyPolicy.savedStatus) ?? ""
             )
-            SecureField(kind.placeholder, text: $entry)
+            SecureField(provider.placeholder, text: $entry)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
                 .onSubmit(save)
-                .accessibilityLabel(kind.accessibilityLabel)
+                .accessibilityLabel(NativeAIProviderKeyPolicy.label(for: provider))
             Button(NativeAIProviderKeyPolicy.saveButtonTitle, action: save)
                 .disabled(!NativeAIProviderKeyPolicy.canSubmit(entry))
             if let state, NativeAIProviderKeyPolicy.offersRemove(state) {
                 Button(role: .destructive) {
-                    finish(store.clearAIProviderKey(kind))
+                    finish(store.clearAIProviderKey(provider))
                 } label: {
                     Text(NativeAIProviderKeyPolicy.removeButtonTitle).nativeDestructiveText()
                 }
@@ -761,17 +777,17 @@ private struct AIProviderKeySection: View {
 
     private func save() {
         guard NativeAIProviderKeyPolicy.canSubmit(entry) else { return }
-        finish(store.setAIProviderKey(kind, entry: entry))
+        finish(store.setAIProviderKey(provider, entry: entry))
     }
 
-    private func finish(_ change: NativeAIProviderKeyChange) {
+    private func finish(_ change: NativeAIKeyChange) {
         if change.clearsEntry { entry = "" }
         feedback = change
         refreshState()
     }
 
     private func refreshState() {
-        state = store.aiProviderKeyState(kind)
+        state = store.aiProviderKeyState(provider)
     }
 }
 

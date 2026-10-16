@@ -21,7 +21,14 @@ struct TradeReadyNativeApp: App {
         let crashReporter = NativeCrashReporter.live()
         // Task 11.07 (contract §9.2): the analytics transport. Debug, a
         // missing key or a `PLACEHOLDER` key yields one that emits nothing.
-        let store = AppStore(analytics: NativeAnalyticsTransport.live(), crashReporting: crashReporter)
+        // Coach spec 2026-10-16 §5.1: the on-device tier (FoundationModels,
+        // iOS 26+). This is the only place the live adapter is referenced;
+        // host tests inject fakes.
+        let store = AppStore(
+            onDeviceCoach: NativeOnDeviceCoachFactory.liveIfAvailable(),
+            analytics: NativeAnalyticsTransport.live(),
+            crashReporting: crashReporter
+        )
         _store = StateObject(wrappedValue: store)
         let coordinator = NativeEstimateFollowUpNotificationCoordinator(
             center: NativeSystemEstimateFollowUpNotificationCenter(),

@@ -181,8 +181,7 @@ final class Fixture {
             widgetTimelineReloader: NoopReloader(),
             secureSettingsStore: hostTestSecureSettingsStore()
         )
-        store.coachAdvisoryAnthropicKeyOverride = ""
-        store.coachAdvisoryGroqKeyOverride = ""
+        store.coachOwnKeyOverride = (nil, "")
         return store
     }
 

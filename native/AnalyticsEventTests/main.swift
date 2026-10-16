@@ -118,8 +118,7 @@ func makeStore(_ analytics: NativeAnalytics, tag: String) -> (AppStore, URL) {
         widgetTimelineReloader: NoopReloader(),
         secureSettingsStore: hostTestSecureSettingsStore()
     )
-    store.coachAdvisoryAnthropicKeyOverride = ""
-    store.coachAdvisoryGroqKeyOverride = ""
+    store.coachOwnKeyOverride = (nil, "")
     return (store, directory)
 }
 

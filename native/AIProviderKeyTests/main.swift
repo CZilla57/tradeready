@@ -272,56 +272,55 @@ func testCopy() {
     expectEqual(P.advancedTitle, "Advanced", "toggle title (RN)")
     expectEqual(P.advancedAccessibilityLabel, "Advanced AI settings", "toggle a11y label (RN)")
     expectEqual(P.storageNote, "Stored only on your device. Never share this key.", "key note (RN)")
-    expectEqual(NativeAIProviderKeyKind.allCases, [.groq, .anthropic], "RN order: the Groq card, then the Anthropic card")
-    expectEqual(NativeAIProviderKeyKind.groq.hint,
+    expectEqual(NativeAIProvider.groq.hint,
                 "Groq API key — powers the AI chat tab (estimates, advice, invoice messages). Get a free key at console.groq.com — no billing required.",
                 "Groq hint (RN)")
-    expectEqual(NativeAIProviderKeyKind.anthropic.hint,
-                "Anthropic (Claude) API key — used for AI-generated invoice outreach messages. Get one at console.anthropic.com.",
-                "Anthropic hint (RN)")
-    expectEqual(NativeAIProviderKeyKind.groq.placeholder, "gsk_...", "Groq placeholder (RN)")
-    expectEqual(NativeAIProviderKeyKind.anthropic.placeholder, "sk-ant-...", "Anthropic placeholder (RN)")
-    expectEqual(NativeAIProviderKeyKind.groq.accessibilityLabel, "Groq API key", "Groq a11y label (RN)")
-    expectEqual(NativeAIProviderKeyKind.anthropic.accessibilityLabel, "Anthropic API key", "Anthropic a11y label (RN)")
+    expectEqual(NativeAIProvider.anthropic.hint,
+                "Anthropic (Claude) API key — used for AI-generated invoice outreach messages. Get one at console.anthropic.com. Also used for receipt scanning and pricebook suggestions.",
+                "Anthropic hint (RN, plus the §3.6 OCR/pricebook note)")
+    expectEqual(NativeAIProvider.groq.placeholder, "gsk_...", "Groq placeholder (RN)")
+    expectEqual(NativeAIProvider.anthropic.placeholder, "sk-ant-...", "Anthropic placeholder (RN)")
+    expectEqual(P.label(for: .groq), "Groq API key", "Groq a11y label (RN)")
+    expectEqual(P.label(for: .anthropic), "Anthropic (Claude) API key", "Anthropic a11y label (catalog display name)")
     // The Keychain accounts are RN's SECURE_FIELDS names, which the canonical
     // codec strips and `clearAccountValues` removes.
-    expectEqual(NativeAIProviderKeyKind.anthropic.secureAccount, "anthropicKey", "Anthropic Keychain account")
-    expectEqual(NativeAIProviderKeyKind.groq.secureAccount, "groqKey", "Groq Keychain account")
-    for kind in NativeAIProviderKeyKind.allCases {
-        expect(Canonical.SnapshotCodec.secureSettingsKeys.contains(kind.secureAccount),
-               "\(kind.secureAccount) is a canonical secure-settings key (never serialized)")
+    expectEqual(NativeAIProvider.anthropic.secureAccount, "anthropicKey", "Anthropic Keychain account")
+    expectEqual(NativeAIProvider.groq.secureAccount, "groqKey", "Groq Keychain account")
+    for provider in NativeAIProvider.allCases {
+        expect(Canonical.SnapshotCodec.secureSettingsKeys.contains(provider.secureAccount),
+               "\(provider.secureAccount) is a canonical secure-settings key (never serialized)")
     }
 }
 
 func testTrimAndValidation() {
     typealias P = NativeAIProviderKeyPolicy
     expectEqual(P.normalized("  \n\t\(anthropicKey) \n"), anthropicKey, "entry is trimmed of whitespace and newlines")
-    expectEqual(P.outcome(for: anthropicKey, kind: .anthropic), .store(anthropicKey), "a well-formed Anthropic key is stored")
-    expectEqual(P.outcome(for: "  \(anthropicKey)\n", kind: .anthropic), .store(anthropicKey), "a pasted Anthropic key is stored trimmed")
-    expectEqual(P.outcome(for: groqKey, kind: .groq), .store(groqKey), "a well-formed Groq key is stored")
-    expectEqual(P.outcome(for: "\t\(groqKey)  ", kind: .groq), .store(groqKey), "a pasted Groq key is stored trimmed")
+    expectEqual(P.outcome(for: anthropicKey, provider: .anthropic), .store(anthropicKey), "a well-formed Anthropic key is stored")
+    expectEqual(P.outcome(for: "  \(anthropicKey)\n", provider: .anthropic), .store(anthropicKey), "a pasted Anthropic key is stored trimmed")
+    expectEqual(P.outcome(for: groqKey, provider: .groq), .store(groqKey), "a well-formed Groq key is stored")
+    expectEqual(P.outcome(for: "\t\(groqKey)  ", provider: .groq), .store(groqKey), "a pasted Groq key is stored trimmed")
     // Contract §11: an empty trimmed field counts as a clear.
-    expectEqual(P.outcome(for: "", kind: .groq), .clear, "an empty entry is a clear")
-    expectEqual(P.outcome(for: "  \n ", kind: .anthropic), .clear, "a whitespace-only entry is a clear")
+    expectEqual(P.outcome(for: "", provider: .groq), .clear, "an empty entry is a clear")
+    expectEqual(P.outcome(for: "  \n ", provider: .anthropic), .clear, "a whitespace-only entry is a clear")
     // Shape checks (recorded native difference): only keys the shared
     // redaction screens recognize can be stored.
-    expectEqual(P.outcome(for: groqKey, kind: .anthropic), .rejected(.wrongPrefix), "a Groq key in the Anthropic field is rejected")
-    expectEqual(P.outcome(for: anthropicKey, kind: .groq), .rejected(.wrongPrefix), "an Anthropic key in the Groq field is rejected")
-    expectEqual(P.outcome(for: "sk-proj-abcdefghijklmnopqrstuvwxyz0123", kind: .anthropic), .rejected(.wrongPrefix), "an OpenAI key is not an Anthropic key")
-    expectEqual(P.outcome(for: "abcdefghijklmnopqrstuvwxyz0123456789", kind: .groq), .rejected(.wrongPrefix), "an unprefixed value is rejected")
-    expectEqual(P.outcome(for: "sk-ant-api03-abc def-ghijklmnopqrstu", kind: .anthropic), .rejected(.invalidCharacters), "an inner space is rejected")
-    expectEqual(P.outcome(for: "gsk_abcdefghijklmnop.qrstuvwxyz", kind: .groq), .rejected(.invalidCharacters), "a '.' is rejected (redaction stops there)")
-    expectEqual(P.outcome(for: "gsk_abcdefghijklmnopé1234567", kind: .groq), .rejected(.invalidCharacters), "non-ASCII is rejected")
-    expectEqual(P.outcome(for: "sk-ant-api03-abc\ndefghijklmnopqrstu", kind: .anthropic), .rejected(.invalidCharacters), "an inner newline is rejected")
-    expectEqual(P.outcome(for: "sk-ant-abc", kind: .anthropic), .rejected(.wrongLength), "a truncated key is rejected")
-    expectEqual(P.outcome(for: "gsk_", kind: .groq), .rejected(.wrongLength), "a bare prefix is rejected")
-    expectEqual(P.outcome(for: "gsk_" + String(repeating: "a", count: P.maximumLength), kind: .groq), .rejected(.wrongLength), "an oversize value is rejected")
-    expectEqual(P.outcome(for: "gsk_" + String(repeating: "a", count: P.minimumLength - 4), kind: .groq),
+    expectEqual(P.outcome(for: groqKey, provider: .anthropic), .rejected(.wrongPrefix), "a Groq key in the Anthropic field is rejected")
+    expectEqual(P.outcome(for: anthropicKey, provider: .groq), .rejected(.wrongPrefix), "an Anthropic key in the Groq field is rejected")
+    expectEqual(P.outcome(for: "sk-proj-abcdefghijklmnopqrstuvwxyz0123", provider: .anthropic), .rejected(.wrongPrefix), "an OpenAI key is not an Anthropic key")
+    expectEqual(P.outcome(for: "abcdefghijklmnopqrstuvwxyz0123456789", provider: .groq), .rejected(.wrongPrefix), "an unprefixed value is rejected")
+    expectEqual(P.outcome(for: "sk-ant-api03-abc def-ghijklmnopqrstu", provider: .anthropic), .rejected(.invalidCharacters), "an inner space is rejected")
+    expectEqual(P.outcome(for: "gsk_abcdefghijklmnop.qrstuvwxyz", provider: .groq), .rejected(.invalidCharacters), "a '.' is rejected (redaction stops there)")
+    expectEqual(P.outcome(for: "gsk_abcdefghijklmnopé1234567", provider: .groq), .rejected(.invalidCharacters), "non-ASCII is rejected")
+    expectEqual(P.outcome(for: "sk-ant-api03-abc\ndefghijklmnopqrstu", provider: .anthropic), .rejected(.invalidCharacters), "an inner newline is rejected")
+    expectEqual(P.outcome(for: "sk-ant-abc", provider: .anthropic), .rejected(.wrongLength), "a truncated key is rejected")
+    expectEqual(P.outcome(for: "gsk_", provider: .groq), .rejected(.wrongLength), "a bare prefix is rejected")
+    expectEqual(P.outcome(for: "gsk_" + String(repeating: "a", count: P.maximumLength), provider: .groq), .rejected(.wrongLength), "an oversize value is rejected")
+    expectEqual(P.outcome(for: "gsk_" + String(repeating: "a", count: P.minimumLength - 4), provider: .groq),
                 .store("gsk_" + String(repeating: "a", count: P.minimumLength - 4)), "exactly the minimum length is accepted")
     // An account boundary (signed out, sign-out or deletion in flight, scrub
     // pending) blocks every change, including a clear.
-    expectEqual(P.outcome(for: anthropicKey, kind: .anthropic, canChange: false), .rejected(.unavailable), "blocked: a valid key is not stored")
-    expectEqual(P.outcome(for: "", kind: .anthropic, canChange: false), .rejected(.unavailable), "blocked: a clear is not applied")
+    expectEqual(P.outcome(for: anthropicKey, provider: .anthropic, canChange: false), .rejected(.unavailable), "blocked: a valid key is not stored")
+    expectEqual(P.outcome(for: "", provider: .anthropic, canChange: false), .rejected(.unavailable), "blocked: a clear is not applied")
     expectEqual(P.clearOutcome(canChange: true), .clear, "explicit remove is a clear")
     expectEqual(P.clearOutcome(canChange: false), .rejected(.unavailable), "blocked: explicit remove is refused")
 
@@ -339,30 +338,30 @@ func testMessagesNeverEchoTheEntry() {
         anthropicKey + ".tail",
     ]
     var all = ""
-    for kind in NativeAIProviderKeyKind.allCases {
+    for kind in [NativeAIProvider.groq, .anthropic] {
         for entry in entries {
-            if case .rejected(let rejection) = P.outcome(for: entry, kind: kind) {
-                let message = rejection.message(for: kind)
+            if case .rejected(let rejection) = P.outcome(for: entry, provider: kind) {
+                let message = rejection.message(forProvider: kind)
                 expect(!message.isEmpty, "\(kind) \(rejection) has a message")
                 all += message + "\n"
             }
         }
-        for change in [NativeAIProviderKeyChange.saved(kind), .cleared(kind), .failed(kind, removing: false), .failed(kind, removing: true)] {
+        for change in [NativeAIKeyChange.saved(kind), .cleared(kind), .failed(kind, removing: false), .failed(kind, removing: true)] {
             all += change.message + "\n"
         }
     }
     expectNoLeak(all, "validation and result messages")
-    expectEqual(NativeAIProviderKeyPolicy.Rejection.wrongPrefix.message(for: .groq),
+    expectEqual(NativeAIProviderKeyPolicy.Rejection.wrongPrefix.message(forProvider: .groq),
                 "That doesn't look like a Groq API key. Groq keys start with gsk_.", "wrong-prefix copy names the expected prefix")
-    expectEqual(NativeAIProviderKeyChange.saved(.anthropic).message, "Anthropic API key saved.", "saved copy")
-    expectEqual(NativeAIProviderKeyChange.cleared(.groq).message, "Groq API key removed.", "removed copy")
+    expectEqual(NativeAIKeyChange.saved(.anthropic).message, "Anthropic (Claude) API key saved.", "saved copy")
+    expectEqual(NativeAIKeyChange.cleared(.groq).message, "Groq API key removed.", "removed copy")
 }
 
 func testMaskedDisplay() {
     typealias P = NativeAIProviderKeyPolicy
     // RN has no masked format (its secure field redisplays the saved value
     // as dots), so native shows only the provider name plus "Saved".
-    expectEqual(P.statusTitle(for: .anthropic), "Anthropic API key", "status row title is the provider name")
+    expectEqual(P.statusTitle(for: .anthropic), "Anthropic (Claude) API key", "status row title is the provider name")
     expectEqual(P.savedStatus(isSaved: true), "Saved", "a saved key shows only \"Saved\"")
     expectEqual(P.savedStatus(isSaved: false), "Not set", "no key shows \"Not set\"")
     expectNoLeak(P.statusTitle(for: .anthropic) + P.statusTitle(for: .groq) + P.savedStatus(isSaved: true), "masked display")
@@ -393,45 +392,84 @@ func testApplyOutcome() {
     typealias P = NativeAIProviderKeyPolicy
     var saved: [String] = []
     var cleared = 0
-    var result = P.apply(.store(anthropicKey), kind: .anthropic, save: { saved.append($0) }, clear: { cleared += 1 })
+    var result = P.apply(.store(anthropicKey), provider: .anthropic, save: { saved.append($0) }, clear: { cleared += 1 })
     expectEqual(result, .saved(.anthropic), "store → saved")
     expectEqual(saved, [anthropicKey], "store writes exactly the normalized key once")
     expectEqual(cleared, 0, "store never clears")
 
     saved = []
-    result = P.apply(.clear, kind: .groq, save: { saved.append($0) }, clear: { cleared += 1 })
+    result = P.apply(.clear, provider: .groq, save: { saved.append($0) }, clear: { cleared += 1 })
     expectEqual(result, .cleared(.groq), "clear → cleared")
     expectEqual(cleared, 1, "clear removes once")
     expect(saved.isEmpty, "clear never writes")
 
     cleared = 0
-    result = P.apply(.rejected(.wrongPrefix), kind: .groq, save: { saved.append($0) }, clear: { cleared += 1 })
+    result = P.apply(.rejected(.wrongPrefix), provider: .groq, save: { saved.append($0) }, clear: { cleared += 1 })
     expectEqual(result, .rejected(.groq, .wrongPrefix), "a rejection writes nothing")
     expect(saved.isEmpty && cleared == 0, "a rejection touches no store")
 
-    result = P.apply(.store(groqKey), kind: .groq, save: { _ in throw ApplyError() }, clear: {})
+    result = P.apply(.store(groqKey), provider: .groq, save: { _ in throw ApplyError() }, clear: {})
     expectEqual(result, .failed(.groq, removing: false), "a failed write reports failure")
-    result = P.apply(.clear, kind: .anthropic, save: { _ in }, clear: { throw ApplyError() })
+    result = P.apply(.clear, provider: .anthropic, save: { _ in }, clear: { throw ApplyError() })
     expectEqual(result, .failed(.anthropic, removing: true), "a failed remove reports failure")
-    expect(NativeAIProviderKeyChange.saved(.groq).clearsEntry, "a save empties the field")
-    expect(NativeAIProviderKeyChange.cleared(.groq).clearsEntry, "a remove empties the field")
-    expect(!NativeAIProviderKeyChange.rejected(.groq, .wrongPrefix).clearsEntry, "a rejection keeps the field for correction")
-    expect(!NativeAIProviderKeyChange.failed(.groq, removing: false).clearsEntry, "a failure keeps the field for retry")
+    expect(NativeAIKeyChange.saved(.groq).clearsEntry, "a save empties the field")
+    expect(NativeAIKeyChange.cleared(.groq).clearsEntry, "a remove empties the field")
+    expect(!NativeAIKeyChange.rejected(.groq, .wrongPrefix).clearsEntry, "a rejection keeps the field for correction")
+    expect(!NativeAIKeyChange.failed(.groq, removing: false).clearsEntry, "a failure keeps the field for retry")
 }
 
+/// Spec §2.1 / §3.5: for every (selection, key saved, on-device available,
+/// gate, sticky) the summary's analytics name is the route's, and the summary
+/// row is the §3.5 row for that situation.
 func testPrecedence() {
-    typealias P = NativeAIProviderKeyPolicy
-    let cases: [(String?, String?, String)] = [
-        (anthropicKey, groqKey, "anthropic"),
-        (anthropicKey, nil, "anthropic"),
-        (nil, groqKey, "groq"),
-        (nil, nil, "backend"),
-    ]
-    for (anthropic, groq, expected) in cases {
-        let provider = P.provider(savedAnthropicKey: anthropic, savedGroqKey: groq)
-        expectEqual(provider, NativeCoachTransport.provider(anthropicKey: anthropic ?? "", groqKey: groq ?? ""),
-                    "policy precedence is the transport's (\(expected))")
-        expectEqual(NativeCoachProviderSummary(provider: provider).analyticsName, expected, "precedence → \(expected)")
+    let selections: [NativeAIProvider?] = [nil] + NativeAIProvider.allCases.map { Optional($0) }
+    for selection in selections {
+        for keySaved in [false, true] {
+            for available in [false, true] {
+                for complex in [false, true] {
+                    for sticky in [false, true] {
+                        let key = keySaved ? "key-\(selection?.rawValue ?? "none")" : ""
+                        let route = NativeCoachTransport.route(
+                            ownProvider: selection, ownKey: key, onDeviceAvailable: available,
+                            gateSaysComplex: complex, conversationUsedBackend: sticky
+                        )
+                        let summary = NativeCoachProviderSummary(route: route, selection: selection)
+                        let label = "(\(selection?.rawValue ?? "none"), key \(keySaved), available \(available), complex \(complex), sticky \(sticky))"
+                        let expectedName: String
+                        if let selection, keySaved {
+                            expectEqual(route, .ownKey(selection, apiKey: key), "\(label): own provider wins")
+                            expectedName = selection.rawValue
+                        } else if !available {
+                            expectEqual(route, .backend(.unavailable), "\(label): unavailable → backend")
+                            expectedName = "backend"
+                        } else if sticky {
+                            expectEqual(route, .backend(.sticky), "\(label): sticky → backend")
+                            expectedName = "backend"
+                        } else if complex {
+                            expectEqual(route, .backend(.complex), "\(label): complex → backend")
+                            expectedName = "backend"
+                        } else {
+                            expectEqual(route, .onDevice, "\(label): simple → on-device")
+                            expectedName = "on_device"
+                        }
+                        expectEqual(summary.analyticsName, expectedName, "\(label): summary analytics name")
+                        expectEqual(summary.analyticsName, NativeCoachProvider(route: route).analyticsName, "\(label): summary == route")
+                        if let selection, keySaved {
+                            expectEqual(summary.connection, "Your API key on this device", "\(label): row 1")
+                            expectEqual(summary.service, selection.displayName, "\(label): row 1 service")
+                        } else if let selection {
+                            expectEqual(summary.connection, "Key not set — using the options below", "\(label): row 2")
+                            expectEqual(summary.selectedWithoutKey, selection, "\(label): row 2 names the selection")
+                        } else if expectedName == "on_device" {
+                            expectEqual(summary.service, "Apple Intelligence (on this device)", "\(label): row 3")
+                        } else {
+                            expectEqual(summary.service, "TradeReady AI", "\(label): row 4")
+                        }
+                        expect(key.isEmpty || !"\(summary)".contains(key), "\(label): the summary carries no key")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -446,54 +484,54 @@ func testSecureStore() {
     let backend = MemorySecureBackend()
     let store = NativeKeychainSecureSettingsStore(backend: backend)
     let owner = "bind-store"
-    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), nil, "empty store reads nil")
+    expectEqual(store.readAIKey(provider: .anthropic, ownerBinding: owner), nil, "empty store reads nil")
 
-    do { try store.saveAIProviderKey(anthropicKey, kind: .anthropic, ownerBinding: owner) } catch { expect(false, "save anthropic: \(error)") }
+    do { try store.saveAIKey(anthropicKey, provider: .anthropic, ownerBinding: owner) } catch { expect(false, "save anthropic: \(error)") }
     expectEqual(backend.values["anthropicKey"], sealedItem(anthropicKey, binding: owner), "save = one upsert of the sealed item under anthropicKey")
-    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), anthropicKey, "saved key reads back for its owner")
-    expectEqual(store.readAIProviderKey(.groq, ownerBinding: owner), nil, "saving Anthropic leaves Groq unset")
+    expectEqual(store.readAIKey(provider: .anthropic, ownerBinding: owner), anthropicKey, "saved key reads back for its owner")
+    expectEqual(store.readAIKey(provider: .groq, ownerBinding: owner), nil, "saving Anthropic leaves Groq unset")
 
-    do { try store.saveAIProviderKey(groqKey, kind: .groq, ownerBinding: owner) } catch { expect(false, "save groq: \(error)") }
+    do { try store.saveAIKey(groqKey, provider: .groq, ownerBinding: owner) } catch { expect(false, "save groq: \(error)") }
     expectEqual(backend.values["groqKey"], sealedItem(groqKey, binding: owner), "save = upsert under groqKey")
-    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), anthropicKey, "saving Groq leaves Anthropic intact")
+    expectEqual(store.readAIKey(provider: .anthropic, ownerBinding: owner), anthropicKey, "saving Groq leaves Anthropic intact")
 
     // Review I1: the item reads only for its owner.
-    expectEqual(store.readAIProviderKey(.groq, ownerBinding: "bind-other"), nil, "I1: another owner reads nil")
-    expectEqual(store.readAIProviderKey(.groq, ownerBinding: nil), nil, "I1: no owner reads nil")
-    expectEqual(store.readAIProviderKey(.groq, ownerBinding: ""), nil, "I1: an empty owner reads nil")
-    expectEqual(store.aiProviderKeyState(.groq, ownerBinding: owner), .saved, "I1: the owner's state is saved")
-    expectEqual(store.aiProviderKeyState(.groq, ownerBinding: "bind-other"), .notSet, "I1: another owner's state is Not set")
+    expectEqual(store.readAIKey(provider: .groq, ownerBinding: "bind-other"), nil, "I1: another owner reads nil")
+    expectEqual(store.readAIKey(provider: .groq, ownerBinding: nil), nil, "I1: no owner reads nil")
+    expectEqual(store.readAIKey(provider: .groq, ownerBinding: ""), nil, "I1: an empty owner reads nil")
+    expectEqual(store.aiKeyState(provider: .groq, ownerBinding: owner), .saved, "I1: the owner's state is saved")
+    expectEqual(store.aiKeyState(provider: .groq, ownerBinding: "bind-other"), .notSet, "I1: another owner's state is Not set")
     let tag = NativeAIProviderKeyOwnerTag.make(binding: owner)
     expectEqual(tag.count, 64, "I1: the owner tag is a 64-hex SHA-256")
     expect(tag != NativeWidgetOwnerTag.make(binding: owner), "I1: the key tag is domain-separated from the widget stamp")
     let text = String(decoding: backend.values["groqKey"] ?? Data(), as: UTF8.self)
     expect(text.contains(tag) && !text.contains(owner), "I1: the item carries the tag, never the binding")
 
-    do { try store.clearAIProviderKey(.anthropic) } catch { expect(false, "clear anthropic: \(error)") }
+    do { try store.clearAIKey(provider: .anthropic) } catch { expect(false, "clear anthropic: \(error)") }
     expect(backend.values["anthropicKey"] == nil, "clear = remove of anthropicKey")
-    expectEqual(store.readAIProviderKey(.groq, ownerBinding: owner), groqKey, "clearing Anthropic leaves Groq intact")
-    do { try store.clearAIProviderKey(.anthropic) } catch { expect(false, "clearing an absent key is a no-op: \(error)") }
+    expectEqual(store.readAIKey(provider: .groq, ownerBinding: owner), groqKey, "clearing Anthropic leaves Groq intact")
+    do { try store.clearAIKey(provider: .anthropic) } catch { expect(false, "clearing an absent key is a no-op: \(error)") }
 
     // Review I1: an untagged item (an RN-era migrated key) reads as absent;
     // a sealed item with stray whitespace in the key reads trimmed.
     backend.values["anthropicKey"] = Data("  \(anthropicKey)\n".utf8)
-    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), nil, "I1: an untagged migrated item reads as absent")
-    expectEqual(store.aiProviderKeyState(.anthropic, ownerBinding: owner), .notSet, "I1: …and its state is Not set")
+    expectEqual(store.readAIKey(provider: .anthropic, ownerBinding: owner), nil, "I1: an untagged migrated item reads as absent")
+    expectEqual(store.aiKeyState(provider: .anthropic, ownerBinding: owner), .notSet, "I1: …and its state is Not set")
     backend.values["anthropicKey"] = sealedItem("  \(anthropicKey)\n", binding: owner)
-    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), anthropicKey, "a sealed key reads trimmed")
+    expectEqual(store.readAIKey(provider: .anthropic, ownerBinding: owner), anthropicKey, "a sealed key reads trimmed")
     backend.values["anthropicKey"] = Data(#"{"schemaVersion":2,"ownerTag":"\#(NativeAIProviderKeyOwnerTag.make(binding: owner))","key":"\#(anthropicKey)"}"#.utf8)
-    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), nil, "I1: an unknown item version reads as absent")
+    expectEqual(store.readAIKey(provider: .anthropic, ownerBinding: owner), nil, "I1: an unknown item version reads as absent")
 
     // Read-back verification: a write that does not persist is an error.
     let flaky = MemorySecureBackend()
     flaky.corruptReads = true
     var threw = false
-    do { try NativeKeychainSecureSettingsStore(backend: flaky).saveAIProviderKey(groqKey, kind: .groq, ownerBinding: owner) } catch { threw = true }
+    do { try NativeKeychainSecureSettingsStore(backend: flaky).saveAIKey(groqKey, provider: .groq, ownerBinding: owner) } catch { threw = true }
     expect(threw, "an unverified write throws")
     let failing = MemorySecureBackend()
     failing.failUpsert = true
     threw = false
-    do { try NativeKeychainSecureSettingsStore(backend: failing).saveAIProviderKey(groqKey, kind: .groq, ownerBinding: owner) } catch {
+    do { try NativeKeychainSecureSettingsStore(backend: failing).saveAIKey(groqKey, provider: .groq, ownerBinding: owner) } catch {
         threw = true
         expectNoLeak("\(error) \(error.localizedDescription)", "Keychain write error text")
     }
@@ -508,8 +546,8 @@ func testOwnerWipe() {
         let store = NativeKeychainSecureSettingsStore(backend: backend)
         do {
             try store.persist(LegacySecureSettings(providerKey: "rk_live_migratedproviderkey"))
-            try store.saveAIProviderKey(anthropicKey, kind: .anthropic, ownerBinding: "bind-wipe")
-            try store.saveAIProviderKey(groqKey, kind: .groq, ownerBinding: "bind-wipe")
+            try store.saveAIKey(anthropicKey, provider: .anthropic, ownerBinding: "bind-wipe")
+            try store.saveAIKey(groqKey, provider: .groq, ownerBinding: "bind-wipe")
             if scope == "live" { try store.clearAccountValues() } else { try store.clearAllValues() }
         } catch {
             expect(false, "owner wipe (\(scope)) threw \(error)")
@@ -569,15 +607,6 @@ func testProviderValidation() {
     // OpenRouter's key is not an OpenAI-style key, and vice versa.
     expectEqual(P.outcome(for: openrouterKey, provider: .openrouter), .store(openrouterKey), "OpenRouter accepts sk-or-")
 
-    // The old Kind API is a shim over the same rules.
-    for kind in NativeAIProviderKeyKind.allCases {
-        for key in sampleKeys.map(\.key) + ["", "sk-ant-abc"] {
-            expectEqual(P.outcome(for: key, kind: kind), P.outcome(for: key, provider: kind.provider), "\(kind): Kind outcome = provider outcome")
-        }
-        expectEqual(kind.secureAccount, kind.provider.secureAccount, "\(kind): Kind account = catalog account")
-        expectEqual(kind.requiredPrefix, kind.provider.acceptedPrefixes[0], "\(kind): Kind prefix = catalog prefix")
-    }
-
     // Messages name the provider's display name and never echo the entry.
     var all = ""
     let entries = sampleKeys.map(\.key) + ["sk-ant-api03-abc def-\(anthropicKey.suffix(20))", anthropicKey + ".tail", "sk-ant-x"]
@@ -628,9 +657,6 @@ func testPerProviderKeyStore() {
         expectEqual(store.readAIKey(provider: provider, ownerBinding: nil), nil, "\(provider.rawValue): no owner reads nil")
     }
     expectEqual(Set(backend.values.keys), Set(NativeAIProvider.allCases.map(\.secureAccount)), "seven keys occupy seven distinct accounts")
-    // The old Kind API reads the same items.
-    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), anthropicKey, "Kind API reads the catalog's Anthropic item")
-    expectEqual(store.readAIProviderKey(.groq, ownerBinding: owner), groqKey, "Kind API reads the catalog's Groq item")
 
     // Clear removes only the named provider's key.
     do { try store.clearAIKey(provider: .xai) } catch { expect(false, "clear xai: \(error)") }
@@ -948,7 +974,7 @@ func testAppStoreWiring() async {
     expect(store.aiProviderKeyIsSaved(.groq), "Groq shows as saved")
     expect(!store.aiProviderKeyIsSaved(.anthropic), "Anthropic shows as not set")
     expectEqual(store.coachProviderSummary.analyticsName, "groq", "Groq key → summary groq")
-    expectEqual(store.advisoryGroqKey, groqKey, "the coach's Groq read sees the saved key")
+    expectEqual(store.advisoryAIKey(.groq), groqKey, "the coach's Groq read sees the saved key")
 
     expectEqual(store.setAIProviderKey(.anthropic, entry: anthropicKey), .saved(.anthropic), "save Anthropic")
     expectEqual(store.coachProviderSummary.analyticsName, "anthropic", "Anthropic wins over Groq (transport precedence)")
@@ -957,7 +983,7 @@ func testAppStoreWiring() async {
 
     // The coach transport routes by the same keys.
     let history = [NativeCoachMessage(role: .user, text: "How am I doing?")]
-    _ = try? await store.sendCoachMessage(history: history)
+    _ = try? await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
     expectEqual(loader.last?.url, NativeCoachTransport.anthropicURL, "coach routes to Anthropic after the save")
     expectEqual(loader.last?.value(forHTTPHeaderField: "x-api-key"), anthropicKey, "coach sends the saved Anthropic key")
 
@@ -970,7 +996,7 @@ func testAppStoreWiring() async {
     expect(changes > 0, "a remove republishes the store")
     expect(backend.values["anthropicKey"] == nil, "Anthropic key removed from the secure store")
     expectEqual(store.coachProviderSummary.analyticsName, "groq", "remove Anthropic → Groq")
-    _ = try? await store.sendCoachMessage(history: history)
+    _ = try? await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
     expectEqual(loader.last?.url, NativeCoachTransport.groqURL, "coach routes to Groq after the remove")
     expectEqual(loader.last?.value(forHTTPHeaderField: "Authorization"), "Bearer \(groqKey)", "coach sends the saved Groq key")
 
@@ -978,7 +1004,7 @@ func testAppStoreWiring() async {
     expectEqual(store.setAIProviderKey(.groq, entry: "   "), .cleared(.groq), "empty save clears Groq")
     expectEqual(store.coachProviderSummary.analyticsName, "backend", "no keys → backend")
     store.scheduleBookingSessionOverride = Data(#"{"access_token":"session-token-1115"}"#.utf8)
-    _ = try? await store.sendCoachMessage(history: history)
+    _ = try? await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
     expectEqual(loader.last?.url?.host, "backend.example.test", "coach routes to the backend with no user key")
 
     // A failing Keychain reports failure and republishes the real state.
@@ -1014,7 +1040,7 @@ func testAppStoreOwnerWipe() async {
         do { try await store.signOut(revokeRemote: false) } catch { expect(false, "signOut threw \(error)") }
         expect(backend.values["auxiliary-account-binding-key.v1"] != nil, "sign-out is the .live scope (device binding kept)")
         expectEqual(store.advisoryAnthropicKey, nil, "sign-out wipes the entered Anthropic key")
-        expectEqual(store.advisoryGroqKey, nil, "sign-out wipes the entered Groq key")
+        expectEqual(store.advisoryAIKey(.groq), nil, "sign-out wipes the entered Groq key")
         expect(backend.values["anthropicKey"] == nil && backend.values["groqKey"] == nil, "no key account survives sign-out")
         expectEqual(store.coachProviderSummary.analyticsName, "backend", "after sign-out the summary is backend")
         // The next owner starts with no key.
@@ -1065,7 +1091,7 @@ func testAppStoreAccountSwitchWipesKeys() async {
     backend.values["groqKey"] = Data(" \(groqKey)\n".utf8)
     expectEqual(store.coachProviderSummary.analyticsName, "anthropic", "sanity: owner A routes to Anthropic")
 
-    var midSwitchSave: NativeAIProviderKeyChange?
+    var midSwitchSave: NativeAIKeyChange?
     var midSwitchSaved = true
     var midSwitchSummary = ""
     subscription.onLogOut = { [unowned store] in
@@ -1129,7 +1155,7 @@ func testAppStoreBoundaryWipeFailureFailsClosed() async {
     expect(FileManager.default.fileExists(atPath: marker.path), "1b: the failed wipe leaves a durable pending marker")
     expect(store.aiProviderKeyWipeFailureCount >= 1, "1b: the failed wipe is counted")
     store.scheduleBookingTestSeedSignedInOwner(subject: "user-b", binding: "bind-b")
-    expect(store.advisoryAnthropicKey == nil && store.advisoryGroqKey == nil,
+    expect(store.advisoryAnthropicKey == nil && store.advisoryAIKey(.groq) == nil,
            "1b: while the wipe is pending the coach reads no client key")
     expectEqual(store.coachProviderSummary.analyticsName, "backend", "1b: …so owner B's coach uses the backend")
     expectEqual(store.setAIProviderKey(.groq, entry: groqKey), .rejected(.groq, .unavailable),
@@ -1218,7 +1244,7 @@ func testAIKeyWipeSurvivesDoubleFailureAndRelaunch() async {
             relaunched.scheduleBookingTestSeedSignedInOwner(subject: "user-b", binding: "bind-b")
             if wipeFails {
                 expect(backend.values["anthropicKey"] != nil, "\(label): sanity: A's key is still in the Keychain")
-                expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryGroqKey == nil,
+                expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryAIKey(.groq) == nil,
                        "\(label): after the relaunch the coach reads no client key")
                 expectEqual(relaunched.coachProviderSummary.analyticsName, "backend", "\(label): …so B's coach uses the backend")
                 expect(!relaunched.aiProviderKeyIsSaved(.anthropic) && !relaunched.aiProviderKeyIsSaved(.groq),
@@ -1241,7 +1267,7 @@ func testAIKeyWipeSurvivesDoubleFailureAndRelaunch() async {
             expect(boundaryRecords(backend).isEmpty, "\(label): no Keychain boundary record remains")
             expect(!relaunched.isAccountBoundaryCleanupPending, "\(label): the cleanup retry is no longer offered")
             expectEqual(relaunched.setAIProviderKey(.groq, entry: groqKey), .saved(.groq), "\(label): B can save once the retry succeeded")
-            expectEqual(relaunched.advisoryGroqKey, groqKey, "\(label): …and the coach reads B's own key")
+            expectEqual(relaunched.advisoryAIKey(.groq), groqKey, "\(label): …and the coach reads B's own key")
         }
     }
 }
@@ -1450,7 +1476,7 @@ func testTripleFailureLeavesKeysInertForTheNextOwner() async {
     expect(boundaryRecords(backend).isEmpty, "M2: sanity: no Keychain record could be written")
     expect(store.isAccountBoundaryCleanupPending, "M2: in-process the step is still pending")
     store.scheduleBookingTestSeedSignedInOwner(subject: "user-b", binding: "bind-b")
-    expect(store.advisoryAnthropicKey == nil && store.advisoryGroqKey == nil, "M2: in-process the coach reads no client key")
+    expect(store.advisoryAnthropicKey == nil && store.advisoryAIKey(.groq) == nil, "M2: in-process the coach reads no client key")
     expectEqual(store.setAIProviderKey(.groq, entry: groqKey), .rejected(.groq, .unavailable), "M2: in-process no key can be saved")
 
     // The process dies before any retry; the relaunch finds nothing pending.
@@ -1458,14 +1484,14 @@ func testTripleFailureLeavesKeysInertForTheNextOwner() async {
     relaunched.scheduleBookingTestSeedSignedInOwner(subject: "user-b", binding: "bind-b")
     expect(!relaunched.isAccountBoundaryCleanupPending, "M2: the documented residual: after the relaunch nothing reads as pending")
     expect(backend.values["anthropicKey"] != nil && backend.values["groqKey"] != nil, "\(label): sanity: A's keys are still in the Keychain")
-    expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryGroqKey == nil, "\(label): B's coach reads none of A's keys")
+    expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryAIKey(.groq) == nil, "\(label): B's coach reads none of A's keys")
     expectEqual(relaunched.coachProviderSummary.analyticsName, "backend", "\(label): …so B's coach uses the backend")
     expectEqual(relaunched.aiProviderKeyState(.anthropic), .notSet, "\(label): Settings shows Anthropic Not set")
     expectEqual(relaunched.aiProviderKeyState(.groq), .notSet, "\(label): Settings shows Groq Not set")
     expect(!relaunched.aiProviderKeyIsSaved(.anthropic) && !relaunched.aiProviderKeyIsSaved(.groq), "\(label): nothing shows as saved")
     backend.failUpsert = false
     expectEqual(relaunched.setAIProviderKey(.groq, entry: groqKey), .saved(.groq), "\(label): B can save their own key")
-    expectEqual(relaunched.advisoryGroqKey, groqKey, "\(label): …and B's coach reads it")
+    expectEqual(relaunched.advisoryAIKey(.groq), groqKey, "\(label): …and B's coach reads it")
     expect(relaunched.advisoryAnthropicKey == nil, "\(label): A's Anthropic key stays inert")
 }
 
@@ -1488,16 +1514,16 @@ func testKeysReadOnlyForTheirOwner() async {
 
     // A relaunch with no boundary crossed: A still reads A's keys.
     let (relaunched, _) = makeStore("owner-tag", backend: backend, group: group, directory: directory)
-    expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryGroqKey == nil,
+    expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryAIKey(.groq) == nil,
            "I1: before an owner is verified no key reads")
     relaunched.scheduleBookingTestSeedSignedInOwner(subject: "user-a", binding: "bind-a")
     expectEqual(relaunched.advisoryAnthropicKey, anthropicKey, "I1: after a relaunch A reads A's Anthropic key")
-    expectEqual(relaunched.advisoryGroqKey, groqKey, "I1: …and A's Groq key")
+    expectEqual(relaunched.advisoryAIKey(.groq), groqKey, "I1: …and A's Groq key")
     expectEqual(relaunched.aiProviderKeyState(.anthropic), .saved, "I1: …and Settings shows it saved")
 
     // Another owner, with no boundary wipe at all: the items are inert.
     relaunched.scheduleBookingTestSeedSignedInOwner(subject: "user-b", binding: "bind-b")
-    expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryGroqKey == nil, "I1: another owner reads none of A's keys")
+    expect(relaunched.advisoryAnthropicKey == nil && relaunched.advisoryAIKey(.groq) == nil, "I1: another owner reads none of A's keys")
     expectEqual(relaunched.coachProviderSummary.analyticsName, "backend", "I1: …so their coach uses the backend")
     expectEqual(relaunched.aiProviderKeyState(.groq), .notSet, "I1: …and Settings shows Not set")
     expect(!relaunched.aiProviderKeyIsSaved(.anthropic), "I1: …and nothing saved")
@@ -1507,10 +1533,10 @@ func testKeysReadOnlyForTheirOwner() async {
     relaunched.scheduleBookingTestSeedSignedInOwner(subject: "user-a", binding: "bind-a")
     backend.values["groqKey"] = Data(groqKey.utf8)
     backend.values["anthropicKey"] = Data("  \(anthropicKey)\n".utf8)
-    expect(relaunched.advisoryGroqKey == nil && relaunched.advisoryAnthropicKey == nil, "I1: an untagged item reads as absent")
+    expect(relaunched.advisoryAIKey(.groq) == nil && relaunched.advisoryAnthropicKey == nil, "I1: an untagged item reads as absent")
     expectEqual(relaunched.aiProviderKeyState(.groq), .notSet, "I1: …Not set in Settings")
     expectEqual(relaunched.setAIProviderKey(.groq, entry: groqKey), .saved(.groq), "I1: saving again tags it for the owner")
-    expectEqual(relaunched.advisoryGroqKey, groqKey, "I1: …and it reads again")
+    expectEqual(relaunched.advisoryAIKey(.groq), groqKey, "I1: …and it reads again")
 }
 
 /// Review M7: deletion's Keychain clear removes the boundary-step records
@@ -1598,7 +1624,7 @@ func testAnalyticsNeverCarriesAKey() async {
 
     // The real call site: ai_chat_sent carries the provider name only.
     adapter.calls = []
-    store.trackCoachMessageSent(sourceIsInsightPrefill: false)
+    _ = try? await store.sendCoachTurn(history: [NativeCoachMessage(role: .user, text: "Hi")], sourceIsInsightPrefill: false)
     if case .capture(let event, let properties)? = adapter.calls.last {
         expectEqual(event, "ai_chat_sent", "the coach send event is captured")
         expectEqual(properties["provider"], .string("anthropic"), "provider is the provider name only")
@@ -1828,8 +1854,8 @@ func testSources(root: URL) {
     expect(appStore.contains("case .live: try secureSettingsStore.clearAccountValues()"), "launch recovery / retry wipe via the injected store")
     expect(appStore.contains("performLocalAccountScrub(sessionStore: secureSettingsStore, scope: .live)"), "sign-out scrub uses the injected store")
     expect(appStore.contains("performLocalAccountScrub(sessionStore: secureSettingsStore, scope: .all)"), "deletion scrub uses the injected store")
-    expect(appStore.contains("secureSettingsStore.readAIProviderKey(.anthropic, ownerBinding: verifiedAccountBinding)")
-           && appStore.contains("secureSettingsStore.readAIProviderKey(.groq, ownerBinding: verifiedAccountBinding)"),
+    expect(appStore.contains("secureSettingsStore.readAIKey(provider: provider, ownerBinding: verifiedAccountBinding)")
+           && appStore.contains("secureSettingsStore.readAIProviderSelection(ownerBinding: verifiedAccountBinding)"),
            "the coach reads the keys through the same store, for the verified owner (review I1)")
 
     // Phase 12.00b.2-A.
