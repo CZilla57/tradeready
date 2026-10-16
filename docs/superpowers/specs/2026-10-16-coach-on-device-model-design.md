@@ -1,7 +1,7 @@
 # Coach: Own-Key Providers and On-Device Model — Design Spec
 
 **Date:** 2026-10-16
-**Status:** SPEC ONLY. Nothing built. Awaiting owner go-ahead (owner, 2026-10-16: "don't build. create the spec for the feature").
+**Status:** BUILT 2026-10-16 and committed on local `feat/coach-ai-providers` (native only; owner approved local commits, no push). Verified: `run-all-domain-tests.sh` native runners 0 failures, Worker `npm test` 710/710 (run with the main checkout's node_modules), Release compile succeeded. Device rows (§9.3) still open. Build record: §14.3.
 **Origin:** three owner requests, all 2026-10-16:
 1. "having the user's own keys first, then on-device, then the backend backup";
 2. "any prompt too complex for the on device goes to the backend as well";
