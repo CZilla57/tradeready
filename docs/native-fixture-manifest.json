@@ -98,7 +98,7 @@
    "testSources": [
     {
      "path": "native/AnalyticsEventTests",
-     "sha256": "4d5bc4cdba860be854bed532bdddced46a8bca59b5e3921cd5dce87b6379e082"
+     "sha256": "16c30e35a1e3653f3f82dc539c141d84b3ffdf1293042d44c6b46a2df79163c7"
     }
    ],
    "fixtures": []
@@ -109,7 +109,7 @@
    "testSources": [
     {
      "path": "native/AnalyticsTransportTests",
-     "sha256": "459446039b976c7171a5eabaed56e238aad90a68c40189f5441bb65f4273278a"
+     "sha256": "19f58d0babb0c73059fc7cd09668619f6203836863744bc7feab1f2fd54f0e9b"
     }
    ],
    "fixtures": []
@@ -467,6 +467,17 @@
    ],
    "fixtures": []
   },
+  "coach-complexity": {
+   "script": "native/run-coach-complexity-tests.sh",
+   "scriptSha256": "0ed7bc1cbb26f99a415b3d061da312cffc371e4de7d7d98a01110b38ce1fd9be",
+   "testSources": [
+    {
+     "path": "native/CoachComplexityTests",
+     "sha256": "23ceb5f1d0b5dffa78beee5d8ce89fe54df9252eda9b8a71e05625316bb9fcbe"
+    }
+   ],
+   "fixtures": []
+  },
   "coach-prompt": {
    "script": "native/run-coach-prompt-tests.sh",
    "scriptSha256": "0f195cd4db2bbac60b684b9e5c8c7e9f77c550333bb7e66ebf83db7b5de343a1",
@@ -480,11 +491,11 @@
   },
   "coach-transport": {
    "script": "native/run-coach-transport-tests.sh",
-   "scriptSha256": "68855014505db6ef09c86858c2279b6a6a91eac4d5e3a2dbc0535296f8039a8a",
+   "scriptSha256": "02ef817507168532cb80402c8b6604d9d59ae84b63229dc0ab1a8af06c57e00e",
    "testSources": [
     {
      "path": "native/CoachTransportTests",
-     "sha256": "16c2cb1a1315308e7fc64ba1f82468d14e837fa94d40eb8bf69fb3b11fd32896"
+     "sha256": "a4547d44cd3266de9665a8057783f978992c01ddd3f2572eae394f7ae935bbef"
     }
    ],
    "fixtures": []
@@ -1302,7 +1313,7 @@
   },
   "phase10-qualification": {
    "script": "native/run-phase10-qualification-tests.sh",
-   "scriptSha256": "873f0ab0b4e5e49019e602ef6423acceaa04643779af229468a2068451ae3546",
+   "scriptSha256": "4dd1e6c73038ea90570c89fb0795df116b6ea7d18f4ca5286eff3820e87f1050",
    "testSources": [
     {
      "path": "native/Phase10QualificationTests",
@@ -1317,7 +1328,7 @@
    "testSources": [
     {
      "path": "native/Phase11QualificationTests",
-     "sha256": "2e1edff351b6963aa0539e5f378c2c47c368d69dac16b91d9569ecaa4ad99b82"
+     "sha256": "fa82b79090949df79d9b189e8458a9043e24694dc736a54585fd84e916cda49a"
     }
    ],
    "fixtures": []
