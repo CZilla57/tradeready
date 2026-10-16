@@ -7,6 +7,7 @@ MODULE_CACHE="${TMPDIR:-/tmp}/tradeready-coach-transport-module-cache"
 
 swiftc \
   -module-cache-path "$MODULE_CACHE" \
+  "$ROOT_DIR/native/TradeReadyNative/NativeAIProvider.swift" \
   "$ROOT_DIR/native/TradeReadyNative/NativeCoachTransport.swift" \
   "$ROOT_DIR/native/CoachTransportTests/main.swift" \
   -o "$OUTPUT_PATH"
