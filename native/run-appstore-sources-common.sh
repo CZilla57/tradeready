@@ -174,6 +174,7 @@ $ROOT_DIR/native/TradeReadyNative/NativeCoachTransport.swift
 $ROOT_DIR/native/TradeReadyNative/NativeReceiptOCR.swift
 $ROOT_DIR/native/TradeReadyNative/NativePricebookAI.swift
 $ROOT_DIR/native/TradeReadyNative/NativeAITransport.swift
+$ROOT_DIR/native/TradeReadyNative/NativeAIConsent.swift
 $ROOT_DIR/native/TradeReadyNative/NativeAIProvider.swift
 $ROOT_DIR/native/TradeReadyNative/NativeAIProviderKeyPolicy.swift
 $ROOT_DIR/native/TradeReadyNative/NativeAIProviderKeyStore.swift

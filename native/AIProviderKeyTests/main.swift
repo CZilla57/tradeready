@@ -596,6 +596,7 @@ func testOwnerWipe() {
             try store.persist(LegacySecureSettings(providerKey: "rk_live_migratedproviderkey"))
             try store.saveAIKey(anthropicKey, provider: .anthropic, ownerBinding: "bind-wipe")
             try store.saveAIKey(groqKey, provider: .groq, ownerBinding: "bind-wipe")
+            try store.saveAIConsent(NativeAIConsent.granting(.tradeReadyAI, at: Date(timeIntervalSince1970: 1_800_000_000), to: nil), ownerBinding: "bind-wipe")
             if scope == "live" { try store.clearAccountValues() } else { try store.clearAllValues() }
         } catch {
             expect(false, "owner wipe (\(scope)) threw \(error)")
@@ -603,6 +604,7 @@ func testOwnerWipe() {
         expect(backend.values["anthropicKey"] == nil, "\(scope) wipe removes the entered Anthropic key")
         expect(backend.values["groqKey"] == nil, "\(scope) wipe removes the entered Groq key")
         expect(backend.values["providerKey"] == nil, "\(scope) wipe removes the migrated providerKey too")
+        expect(backend.values["aiConsent"] == nil, "\(scope) wipe removes the AI consent record")
         expectNoLeak(backend.allText, "backing store after \(scope) wipe")
     }
 }
@@ -868,14 +870,16 @@ func testWipeListAgreement() {
     expectEqual(providerAccounts.count, 7, "seven providers")
     expectEqual(Set(providerAccounts).count, 7, "seven distinct accounts")
     let selection = NativeKeychainSecureSettingsStore.aiProviderSelectionAccount
+    let consent = NativeKeychainSecureSettingsStore.aiConsentAccount
+    expectEqual(consent, "aiConsent", "the consent account is aiConsent")
     let clearList = NativeKeychainSecureSettingsStore.clearAccountValueAccounts
     let boundary = NativeKeychainSecureSettingsStore.accountBoundaryAIKeyAccounts
-    for account in providerAccounts + [selection, "geminiKey", "providerKey"] {
+    for account in providerAccounts + [selection, consent, "geminiKey", "providerKey"] {
         expect(clearList.contains(account), "clearAccountValues removes \(account)")
         expect(boundary.contains(account), "the owner-tag boundary wipe set removes \(account)")
     }
     expect(clearList.contains(NativeKeychainSecureSettingsStore.passwordRecoveryStateAccount), "clearAccountValues still removes the recovery state")
-    expectEqual(Set(boundary), Set(providerAccounts + [selection, "providerKey", "geminiKey"]), "the boundary wipe set is exactly providers + selection + legacy")
+    expectEqual(Set(boundary), Set(providerAccounts + [selection, consent, "providerKey", "geminiKey"]), "the boundary wipe set is exactly providers + selection + consent + legacy")
     expectEqual(clearList.count, Set(clearList).count, "clearAccountValues lists no account twice")
     for account in providerAccounts {
         expect(Canonical.SnapshotCodec.secureSettingsKeys.contains(account), "\(account) is stripped from synced settings (secureSettingsKeys)")
@@ -889,6 +893,7 @@ func testWipeListAgreement() {
         do {
             for (provider, key) in sampleKeys { try store.saveAIKey(key, provider: provider, ownerBinding: "bind-wipe-list") }
             try store.saveAIProviderSelection(.openrouter, ownerBinding: "bind-wipe-list")
+            try store.saveAIConsent(NativeAIConsent.granting(.ownKey(.kimi), at: Date(timeIntervalSince1970: 1_800_000_000), to: nil), ownerBinding: "bind-wipe-list")
             backend.values["providerKey"] = Data("legacy-provider-value".utf8)
             backend.values["geminiKey"] = Data("legacy-gemini-value".utf8)
             switch scope {
@@ -897,9 +902,10 @@ func testWipeListAgreement() {
             default: for account in boundary { try store.clearAccountBoundaryAIKey(account: account) }
             }
         } catch { expect(false, "\(scope) wipe threw \(error)") }
-        for account in providerAccounts + [selection, "providerKey", "geminiKey"] {
+        for account in providerAccounts + [selection, consent, "providerKey", "geminiKey"] {
             expect(backend.values[account] == nil, "\(scope) wipe removes \(account)")
         }
+        expectEqual(store.readAIConsent(ownerBinding: "bind-wipe-list"), nil, "\(scope) wipe: the consent record reads nil")
         expectEqual(store.readAIProviderSelection(ownerBinding: "bind-wipe-list"), nil, "\(scope) wipe: the selection reads None")
         expectNoLeak(backend.allText, "backing store after \(scope) wipe")
     }
@@ -913,13 +919,14 @@ func seedEveryProviderAccount(_ backend: MemorySecureBackend, binding: String) {
     do {
         for (provider, key) in sampleKeys { try store.saveAIKey(key, provider: provider, ownerBinding: binding) }
         try store.saveAIProviderSelection(.openai, ownerBinding: binding)
+        try store.saveAIConsent(NativeAIConsent.granting(.tradeReadyAI, at: Date(timeIntervalSince1970: 1_800_000_000), to: nil), ownerBinding: binding)
         backend.values["geminiKey"] = Data("legacy-gemini-value".utf8)
     } catch { expect(false, "seed every account: \(error)") }
 }
 
 @MainActor
 func expectEveryProviderAccountGone(_ backend: MemorySecureBackend, _ label: String) {
-    for account in NativeAIProvider.allCases.map(\.secureAccount) + ["aiProvider", "geminiKey", "providerKey"] {
+    for account in NativeAIProvider.allCases.map(\.secureAccount) + ["aiProvider", "aiConsent", "geminiKey", "providerKey"] {
         expect(backend.values[account] == nil, "\(label): \(account) is gone")
     }
     expectNoLeak(backend.allText, "backing store after \(label)")
@@ -988,11 +995,12 @@ func testBoundariesClearEveryProviderAccount() async {
         store.scheduleBookingTestSeedIdentityActivator()
         seedEveryProviderAccount(backend, binding: "bind-a")
         let failuresBefore = store.aiProviderKeyWipeFailureCount
-        backend.failRemoveKeys = ["aiProvider", "kimiKey"]
+        backend.failRemoveKeys = ["aiProvider", "aiConsent", "kimiKey"]
         await store.useAnotherAccount(clearGoogleCredential: {})
         expect(store.aiProviderKeyWipeFailureCount > failuresBefore, "a selection/new-account wipe failure is counted")
         let reader = NativeKeychainSecureSettingsStore(backend: backend)
         expectEqual(reader.readAIProviderSelection(ownerBinding: "bind-b"), nil, "owner B cannot read A's leftover selection")
+        expectEqual(reader.readAIConsent(ownerBinding: "bind-b"), nil, "owner B cannot read A's leftover consent")
         expectEqual(reader.readAIKey(provider: .kimi, ownerBinding: "bind-b"), nil, "owner B cannot read A's leftover Kimi key")
         backend.failRemoveKeys = []
         store.retryAccountScrub()
@@ -1999,6 +2007,213 @@ func testSources(root: URL) {
     }
 }
 
+// MARK: - AI data-sharing consent (consent spec §2, §3.2, §3.3)
+
+let consentT0 = Date(timeIntervalSince1970: 1_800_000_000)
+let consentT1 = Date(timeIntervalSince1970: 1_800_000_500)
+
+func testConsentRules() {
+    typealias C = NativeAIConsent
+    expectEqual(C.currentVersion, 1, "consent version is 1")
+    expectEqual(NativeAIRecipient.tradeReadyAI.storageID, "tradeready_ai", "TradeReady AI storage id")
+    expectEqual(NativeAIRecipient.ownKey(.deepseek).storageID, "deepseek", "own-key storage id is the provider raw value")
+    for provider in NativeAIProvider.allCases {
+        expectEqual(NativeAIRecipient(storageID: provider.rawValue), .ownKey(provider), "\(provider.rawValue) storage id round-trips")
+    }
+    expectEqual(NativeAIRecipient(storageID: "tradeready_ai"), .tradeReadyAI, "tradeready_ai storage id round-trips")
+    expectEqual(NativeAIRecipient(storageID: "gemini"), nil, "an unknown storage id names no recipient")
+    expectEqual(NativeAIRecipient.tradeReadyAI.displayName, "TradeReady AI", "TradeReady AI display name")
+    expectEqual(NativeAIRecipient.ownKey(.kimi).displayName, "Moonshot (Kimi)", "own-key display name is the provider's")
+    for provider in NativeAIProvider.allCases {
+        expectEqual(NativeAIRecipient.ownKey(provider).receivesReceiptsAndPricebook, provider == .anthropic, "\(provider.rawValue) receipts/pricebook only for Anthropic")
+    }
+    expect(NativeAIRecipient.tradeReadyAI.receivesReceiptsAndPricebook, "TradeReady AI receives receipts and pricebook")
+    for (feature, raw) in [(NativeAIFeature.coach, "coach"), (.coachFallback, "coach_fallback"), (.campaign, "campaign"), (.receipt, "receipt"), (.pricebook, "pricebook")] {
+        expectEqual(feature.rawValue, raw, "feature raw value \(raw)")
+    }
+
+    // Grant, withdraw, isGranted.
+    expect(!C.isGranted(.tradeReadyAI, in: nil), "no record is not granted")
+    var record = C.granting(.tradeReadyAI, at: consentT0, to: nil)
+    expectEqual(record.version, 1, "a new record is at the current version")
+    expectEqual(record.granted, ["tradeready_ai": consentT0], "granting stores the storage id and date")
+    expect(C.isGranted(.tradeReadyAI, in: record), "granted after granting")
+    expect(!C.isGranted(.ownKey(.openai), in: record), "another recipient is not granted")
+    record = C.granting(.ownKey(.openai), at: consentT1, to: record)
+    expect(C.isGranted(.tradeReadyAI, in: record) && C.isGranted(.ownKey(.openai), in: record), "grants accumulate")
+    record = C.granting(.tradeReadyAI, at: consentT1, to: record)
+    expectEqual(record.granted["tradeready_ai"], consentT1, "re-granting refreshes the date")
+    let withdrawn = C.withdrawing(.tradeReadyAI, from: record)
+    expect(!C.isGranted(.tradeReadyAI, in: withdrawn), "withdrawn is not granted")
+    expect(C.isGranted(.ownKey(.openai), in: withdrawn), "withdrawing one leaves the others")
+    expectEqual(C.withdrawing(.ownKey(.openai), from: withdrawn), nil, "withdrawing the last grant leaves no record")
+    expectEqual(C.withdrawing(.tradeReadyAI, from: nil), nil, "withdrawing from no record is nil")
+    expectEqual(C.withdrawing(.ownKey(.xai), from: record), record, "withdrawing a recipient that was never granted changes nothing")
+
+    // Version mismatch reads as not granted and is not revived.
+    let stale = NativeAIConsentRecord(version: 0, granted: ["tradeready_ai": consentT0, "openai": consentT0])
+    let future = NativeAIConsentRecord(version: 2, granted: ["tradeready_ai": consentT0])
+    expect(!C.isGranted(.tradeReadyAI, in: stale), "a stale record is not granted for TradeReady AI")
+    expect(!C.isGranted(.ownKey(.openai), in: stale), "a stale record is not granted for an own key")
+    expect(!C.isGranted(.tradeReadyAI, in: future), "a record from a later version is not granted")
+    expectEqual(C.grants(in: stale).count, 0, "a stale record lists no grants")
+    let regranted = C.granting(.ownKey(.groq), at: consentT1, to: stale)
+    expectEqual(regranted, NativeAIConsentRecord(version: 1, granted: ["groq": consentT1]), "granting over a stale record starts fresh at the current version")
+    expect(!C.isGranted(.ownKey(.openai), in: regranted), "…without reviving the stale grants")
+    expectEqual(C.withdrawing(.tradeReadyAI, from: stale), nil, "withdrawing from a stale record leaves no record")
+    expectEqual(C.clearingOwnKeyGrants(from: stale), nil, "clearing own-key grants of a stale record leaves no record")
+
+    // grants(in:): known recipients only, oldest first.
+    let mixed = NativeAIConsentRecord(version: 1, granted: [
+        "kimi": consentT1, "tradeready_ai": consentT0, "mystery-ai": consentT0, "gemini": consentT0,
+    ])
+    let listed = C.grants(in: mixed)
+    expectEqual(listed.map(\.recipient), [.tradeReadyAI, .ownKey(.kimi)], "unknown storage ids are ignored, known ones sorted by date")
+    expectEqual(listed.map(\.date), [consentT0, consentT1], "grants carry their dates")
+    expectEqual(C.grants(in: nil).count, 0, "no record lists no grants")
+
+    // Remove all keys: own-key grants go, TradeReady AI stays.
+    var all = C.granting(.tradeReadyAI, at: consentT0, to: nil)
+    for provider in NativeAIProvider.allCases { all = C.granting(.ownKey(provider), at: consentT1, to: all) }
+    let cleared = C.clearingOwnKeyGrants(from: all)
+    expectEqual(cleared?.granted, ["tradeready_ai": consentT0], "clearingOwnKeyGrants keeps tradeready_ai and its date")
+    expectEqual(cleared?.version, 1, "…at the same version")
+    expectEqual(C.clearingOwnKeyGrants(from: C.granting(.ownKey(.groq), at: consentT0, to: nil)), nil, "only own-key grants -> no record")
+    expectEqual(C.clearingOwnKeyGrants(from: nil), nil, "no record -> no record")
+}
+
+func testConsentStore() {
+    let owner = "bind-consent"
+    let backend = MemorySecureBackend()
+    let store = NativeKeychainSecureSettingsStore(backend: backend)
+    expectEqual(store.readAIConsent(ownerBinding: owner), nil, "empty store reads nil")
+
+    let record = NativeAIConsent.granting(.ownKey(.deepseek), at: consentT0, to: NativeAIConsent.granting(.tradeReadyAI, at: consentT1, to: nil))
+    do { try store.saveAIConsent(record, ownerBinding: owner) } catch { expect(false, "save consent: \(error)") }
+    expectEqual(store.readAIConsent(ownerBinding: owner), record, "the record round-trips for its owner")
+    expectEqual(store.readAIConsent(ownerBinding: "bind-other"), nil, "another owner's record reads nil")
+    expectEqual(store.readAIConsent(ownerBinding: nil), nil, "no verified owner reads nil")
+    expectEqual(store.readAIConsent(ownerBinding: ""), nil, "an empty owner reads nil")
+    if let data = backend.values["aiConsent"] {
+        expect(!String(decoding: data, as: UTF8.self).contains(owner), "the item never holds the owner binding")
+    } else {
+        expect(false, "aiConsent item exists after save")
+    }
+
+    // A second save replaces the first; other accounts are untouched.
+    do {
+        try store.saveAIKey(groqKey, provider: .groq, ownerBinding: owner)
+        try store.saveAIProviderSelection(.groq, ownerBinding: owner)
+        try store.saveAIConsent(NativeAIConsent.withdrawing(.tradeReadyAI, from: record)!, ownerBinding: owner)
+    } catch { expect(false, "second consent save: \(error)") }
+    expectEqual(store.readAIConsent(ownerBinding: owner)?.granted, ["deepseek": consentT0], "a later save replaces the record")
+    expectEqual(store.readAIKey(provider: .groq, ownerBinding: owner), groqKey, "saving consent leaves keys untouched")
+    expectEqual(store.readAIProviderSelection(ownerBinding: owner), .groq, "saving consent leaves the selection untouched")
+
+    // A version-mismatched record reads back as stored, and is not granted.
+    do { try store.saveAIConsent(NativeAIConsentRecord(version: 99, granted: ["tradeready_ai": consentT0]), ownerBinding: owner) } catch { expect(false, "save v99: \(error)") }
+    let readBack = store.readAIConsent(ownerBinding: owner)
+    expectEqual(readBack?.version, 99, "a record of another version reads as stored")
+    expect(!NativeAIConsent.isGranted(.tradeReadyAI, in: readBack), "…and is not granted")
+
+    // Corrupt, untagged and wrong-shape items read nil.
+    backend.values["aiConsent"] = Data("not json at all".utf8)
+    expectEqual(store.readAIConsent(ownerBinding: owner), nil, "corrupt bytes read nil")
+    backend.values["aiConsent"] = Data(#"{"version":1,"granted":{"tradeready_ai":0}}"#.utf8)
+    expectEqual(store.readAIConsent(ownerBinding: owner), nil, "an untagged record reads nil")
+    backend.values["aiConsent"] = sealedItem("{not valid json", binding: owner)
+    expectEqual(store.readAIConsent(ownerBinding: owner), nil, "a tagged item with corrupt JSON reads nil")
+    backend.values["aiConsent"] = sealedItem(#"{"version":"one"}"#, binding: owner)
+    expectEqual(store.readAIConsent(ownerBinding: owner), nil, "a tagged item with the wrong shape reads nil")
+    backend.values["aiConsent"] = sealedItem("", binding: owner)
+    expectEqual(store.readAIConsent(ownerBinding: owner), nil, "an empty tagged item reads nil")
+
+    // clearAIConsent removes only the consent item.
+    do {
+        try store.saveAIConsent(record, ownerBinding: owner)
+        try store.clearAIConsent()
+    } catch { expect(false, "clear consent: \(error)") }
+    expect(backend.values["aiConsent"] == nil, "clearAIConsent removes the item")
+    expectEqual(store.readAIKey(provider: .groq, ownerBinding: owner), groqKey, "clearing consent leaves keys")
+
+    // An unverified write throws.
+    let flaky = MemorySecureBackend()
+    flaky.corruptReads = true
+    var threw = false
+    do { try NativeKeychainSecureSettingsStore(backend: flaky).saveAIConsent(record, ownerBinding: owner) } catch { threw = true }
+    expect(threw, "an unverified consent write throws")
+
+    // Remove all keys is a key operation: the app layer clears own-key grants
+    // with clearingOwnKeyGrants; the store call itself leaves the record.
+    do {
+        try store.saveAIConsent(record, ownerBinding: owner)
+        try store.clearAllAIProviderKeys()
+    } catch { expect(false, "remove all with consent: \(error)") }
+    expectEqual(store.readAIConsent(ownerBinding: owner), record, "clearAllAIProviderKeys leaves the consent record to the caller")
+}
+
+func testConsentCopy() {
+    typealias C = NativeAIConsent
+    let tr = NativeAIRecipient.tradeReadyAI
+    let ant = NativeAIRecipient.ownKey(.anthropic)
+
+    expectEqual(C.title(for: tr), "Send to TradeReady AI?", "title: TradeReady AI")
+    expectEqual(C.title(for: ant), "Send to Anthropic (Claude)?", "title: own key")
+    expectEqual(C.title(for: .ownKey(.openrouter)), "Send to OpenRouter (many models)?", "title: provider display name")
+
+    expectEqual(C.contextLine(feature: .coach, recipient: tr), "To answer this question, the coach needs to send it to TradeReady AI.", "context: coach")
+    expectEqual(C.contextLine(feature: .coachFallback, recipient: tr), "This question needs TradeReady AI.", "context: coach fallback")
+    expectEqual(C.contextLine(feature: .campaign, recipient: tr), "To draft this campaign, TradeReady needs to send it to TradeReady AI.", "context: campaign")
+    expectEqual(C.contextLine(feature: .receipt, recipient: ant), "To read this receipt, TradeReady needs to send it to Anthropic (Claude).", "context: receipt")
+    expectEqual(C.contextLine(feature: .pricebook, recipient: ant), "To suggest a price, TradeReady needs to send it to Anthropic (Claude).", "context: pricebook")
+    expectEqual(C.contextLine(feature: .coach, recipient: .ownKey(.kimi)), "To answer this question, the coach needs to send it to Moonshot (Kimi).", "context: names the recipient")
+
+    let coachLine = "Coach: your messages and a summary of your business: revenue, invoices, active jobs, and your top customers' names and balances."
+    let campaignLine = "Campaigns: the campaign brief you write."
+    let receiptLine = "Receipt scan: the receipt photo."
+    let pricebookLine = "Pricebook: the item's name and details."
+    for recipient in [tr, ant] {
+        expectEqual(C.whatsSentItems(for: recipient), [coachLine, campaignLine, receiptLine, pricebookLine], "what's sent (all four): \(recipient.storageID)")
+    }
+    for provider in NativeAIProvider.allCases where provider != .anthropic {
+        expectEqual(C.whatsSentItems(for: .ownKey(provider)), [coachLine, campaignLine], "what's sent (no receipt or pricebook): \(provider.rawValue)")
+    }
+
+    expectEqual(
+        C.whoReceives(for: tr),
+        "TradeReady's AI service. It sends your request to Groq, an AI provider, to generate the answer. TradeReady's privacy policy applies.",
+        "who receives: TradeReady AI"
+    )
+    expectEqual(
+        C.whoReceives(for: .ownKey(.openai)),
+        "OpenAI (ChatGPT), using the API key you saved, directly from this iPhone. OpenAI (ChatGPT)'s terms and privacy policy apply.",
+        "who receives: OpenAI has no data-location notice"
+    )
+    expectEqual(
+        C.whoReceives(for: .ownKey(.deepseek)),
+        "DeepSeek, using the API key you saved, directly from this iPhone. DeepSeek's terms and privacy policy apply. DeepSeek's privacy policy says it collects, processes and stores personal data in the People's Republic of China.",
+        "who receives: DeepSeek includes its China notice"
+    )
+    expectEqual(
+        C.whoReceives(for: .ownKey(.kimi)),
+        "Moonshot (Kimi), using the API key you saved, directly from this iPhone. Moonshot (Kimi)'s terms and privacy policy apply. Moonshot AI's privacy policy says it stores data on servers in Singapore.",
+        "who receives: Kimi includes its Singapore notice"
+    )
+    for provider in NativeAIProvider.allCases {
+        let text = C.whoReceives(for: .ownKey(provider))
+        if let notice = provider.dataLocationNotice {
+            expect(text.hasSuffix(notice), "\(provider.rawValue): the data-location notice ends the text")
+        } else {
+            expect(text.hasSuffix("terms and privacy policy apply."), "\(provider.rawValue): no notice appended")
+        }
+    }
+    expect(!C.whoReceives(for: tr).contains("China") && !C.whoReceives(for: tr).contains("Singapore"), "TradeReady AI copy names no data location")
+
+    expectEqual(C.footer, "Nothing is sent until you tap Allow. You can withdraw this anytime in Settings › AI Assistant.", "footer")
+    expectEqual(C.allowAccessibilityLabel(for: tr), "Allow sending to TradeReady AI", "allow label: TradeReady AI")
+    expectEqual(C.allowAccessibilityLabel(for: .ownKey(.xai)), "Allow sending to xAI (Grok)", "allow label: own key")
+}
+
 // MARK: - Main
 
 @main
@@ -2023,6 +2238,9 @@ struct AIProviderKeyTests {
         testProviderSelection()
         testRemoveAll()
         testWipeListAgreement()
+        testConsentRules()
+        testConsentStore()
+        testConsentCopy()
         await testBoundariesClearEveryProviderAccount()
         await testAppStoreWiring()
         await testAppStoreOwnerWipe()

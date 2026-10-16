@@ -183,10 +183,10 @@ There is no Fable review. This change handles no credentials or money: it gates 
 | Step | Model | State | Result / notes |
 |---|---|---|---|
 | 0 setup | orchestrator | done | Spec committed to master f28a5c4f; worktree `.claude/worktrees/ai-consent` on `feat/ai-consent` |
-| 1 core | Sonnet | not started | |
+| 1 core | Sonnet | running | in `ai-consent` worktree |
 | 2A transport guard | Sonnet | not started | |
 | 2B consent sheet | Sonnet | not started | |
-| 2C analytics + docs | Haiku | not started | |
+| 2C analytics + docs | Haiku | running | started early in `ai-consent-analytics` (no dependency on core) |
 | merge + compile | orchestrator | not started | |
 | 3 AppStore | Opus | not started | |
 | aggregate after 3 | orchestrator | not started | |

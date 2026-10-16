@@ -20,9 +20,10 @@ extension NativeKeychainSecureSettingsStore {
     ///
     /// Own-key providers (spec §3.2): every catalog provider's account plus
     /// the owner-bound selection (`aiProviderSelectionAccount`, defined in LegacyMigrationCoordinator.swift
-    /// beside `clearAccountValueAccounts`) join the set.
+    /// beside `clearAccountValueAccounts`) and the owner-bound AI data-sharing
+    /// consent record (`aiConsentAccount`, same file) join the set.
     static let accountBoundaryAIKeyAccounts = NativeAIProvider.allCases.map(\.secureAccount)
-        + [aiProviderSelectionAccount, "providerKey", "geminiKey"]
+        + [aiProviderSelectionAccount, aiConsentAccount, "providerKey", "geminiKey"]
 
     /// A verified remove of one of `accountBoundaryAIKeyAccounts`.
     func clearAccountBoundaryAIKey(account: String) throws {
@@ -109,6 +110,34 @@ extension NativeKeychainSecureSettingsStore {
     /// A verified remove of the selection, so the default applies again.
     func clearAIProviderSelection() throws {
         try clearAccountBoundaryAIKey(account: Self.aiProviderSelectionAccount)
+    }
+
+    // MARK: AI data-sharing consent (consent spec §2.3)
+
+    /// The consent record `ownerBinding` saved; nil when absent, unreadable,
+    /// corrupt, untagged or another owner's. A record of another version is
+    /// returned as stored; `NativeAIConsent.isGranted` reads it as no consent.
+    func readAIConsent(ownerBinding: String?) -> NativeAIConsentRecord? {
+        guard let text = NativeAIProviderKeyOwnerTag.openValue(
+            try? backend.read(key: Self.aiConsentAccount), binding: ownerBinding
+        ) else { return nil }
+        return try? JSONDecoder().decode(NativeAIConsentRecord.self, from: Data(text.utf8))
+    }
+
+    /// A verified upsert of `record` (JSON, sealed with its owner's tag).
+    func saveAIConsent(_ record: NativeAIConsentRecord, ownerBinding: String) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let text = String(decoding: try encoder.encode(record), as: UTF8.self)
+        try verifiedUpsert(
+            try NativeAIProviderKeyOwnerTag.seal(text, binding: ownerBinding),
+            account: Self.aiConsentAccount
+        )
+    }
+
+    /// A verified remove of the consent record.
+    func clearAIConsent() throws {
+        try clearAccountBoundaryAIKey(account: Self.aiConsentAccount)
     }
 
     private func verifiedUpsert(_ data: Data, account: String) throws {

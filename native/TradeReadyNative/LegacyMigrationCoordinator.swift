@@ -399,16 +399,21 @@ struct NativeKeychainSecureSettingsStore: NativeSecureSettingsStoring {
     /// providers, spec §3.2). Not a secret, but wiped with the keys.
     static let aiProviderSelectionAccount = "aiProvider"
 
+    /// The owner-bound AI data-sharing consent record's Keychain item (spec
+    /// docs/superpowers/specs/2026-10-16-ai-data-sharing-consent-design.md §2.3).
+    /// Wiped with the keys at every account boundary.
+    static let aiConsentAccount = "aiConsent"
+
     /// The accounts `clearAccountValues()` removes: the legacy `providerKey`
     /// and `geminiKey` fields, every own-key provider's key, the owner-bound
-    /// selection, and the password-recovery state. Literal names, not read
+    /// selection and AI consent record, and the password-recovery state. Literal names, not read
     /// from `NativeAIProvider`, because several host-test runners compile this
     /// file without the catalog; `run-ai-provider-key-tests.sh` asserts the
     /// list agrees with `NativeAIProvider.allCases`.
     static let clearAccountValueAccounts: [String] = [
         "providerKey", "geminiKey",
         "anthropicKey", "openaiKey", "xaiKey", "deepseekKey", "kimiKey", "groqKey", "openrouterKey",
-        aiProviderSelectionAccount, passwordRecoveryStateAccount,
+        aiProviderSelectionAccount, aiConsentAccount, passwordRecoveryStateAccount,
     ]
 
     /// Account boundaries clear user-supplied provider credentials together
