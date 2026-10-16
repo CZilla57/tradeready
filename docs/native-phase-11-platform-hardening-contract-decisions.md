@@ -1246,6 +1246,8 @@ Types below: `bool`, `number`, `string`, `string[]`, a literal (`true`), or an e
 | `ai_chat_backend_used` | `reason: unavailable\|complex\|sticky\|on_device_failed`, `detail?: pricing\|tax\|math\|length\|multiPart\|depth\|context\|guardrail\|timeout\|empty\|other` | — (native-only, coach own-key spec §7) | native-only (spec §7) |
 | `ai_chat_sent` | `source: insight_prefill\|organic`, `provider: anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter\|on_device\|backend` | `screens/ChatScreen.tsx:166` (before send) | `N/AppStore.swift:8447` |
 | `ai_provider_selected` | `provider: anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter\|none` | — (native-only, coach own-key spec §7) | native-only (spec §7) |
+| `ai_consent_decided` | `recipient: tradeready_ai\|anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter`, `decision: allowed\|declined`, `surface: coach\|coach_fallback\|campaign\|receipt\|pricebook` | — (native-only, AI consent spec §5) | native-only (spec §5) |
+| `ai_consent_withdrawn` | `recipient: tradeready_ai\|anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter` | — (native-only, AI consent spec §5) | native-only (spec §5) |
 | `review_request_sent` | `channel: sms\|email`, `source: notification\|job_detail` | `screens/ReviewRequestScreen.tsx:125`, `:139` | — |
 | `on_my_way_sent` | `{}` | `screens/TodayScreen.tsx:653`; `screens/JobDetailScreen.tsx:806` (only if the composer opened) | **missing (m6)** |
 | `appointment_confirm_sent` | `{}` | `screens/JobDetailScreen.tsx:806` | — |
@@ -1321,6 +1323,8 @@ JSON. Each event maps to a list of allowed property-shape variants.
   "events": {
     "ai_chat_backend_used": [{"reason": "unavailable|complex|sticky|on_device_failed", "detail?": "pricing|tax|math|length|multiPart|depth|context|guardrail|timeout|empty|other"}],
     "ai_chat_sent": [{"source": "insight_prefill|organic", "provider": "anthropic|openai|xai|deepseek|kimi|groq|openrouter|on_device|backend"}],
+    "ai_consent_decided": [{"recipient": "tradeready_ai|anthropic|openai|xai|deepseek|kimi|groq|openrouter", "decision": "allowed|declined", "surface": "coach|coach_fallback|campaign|receipt|pricebook"}],
+    "ai_consent_withdrawn": [{"recipient": "tradeready_ai|anthropic|openai|xai|deepseek|kimi|groq|openrouter"}],
     "ai_provider_selected": [{"provider": "anthropic|openai|xai|deepseek|kimi|groq|openrouter|none"}],
     "api_key_created": [{"scopeCount": "number"}],
     "api_key_revoked": [{"scopeCount": "number"}],
@@ -1408,6 +1412,8 @@ with the no-op `NativeNoOpAnalytics`. It is injected into `AppStore` at
 | `N/AppStore.swift:8316` | `sample_job_opened` | none | — |
 | `N/AppStore.swift:8353` | `insight_dismissed` / `insight_snoozed` | `kind`, `insightId`, `days: String` | `days` must be a number |
 | `N/AppStore.swift:8447` | `ai_chat_sent` | `source`, `provider` (`coachProviderSummary.analyticsName`) | Check that the provider values are exactly `anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter\|on_device\|backend` |
+| (added by the consent work; call sites in AppStore) | `ai_consent_decided` | `recipient`, `decision`, `surface` | — |
+| (added by the consent work; call sites in AppStore) | `ai_consent_withdrawn` | `recipient` | — |
 | `N/AppStore.swift:8505` | `insight_shown` | `kinds`, `ids` comma-joined | Must be string arrays |
 | `N/AppStore.swift:8512` / `:8516` / `:8520` | `insight_tapped` / `insight_coach_opened` / `insight_reason_viewed` | `kind` | — |
 | `N/AppStore.swift:8527` | `setup_checklist_task_opened` | `task` | — |

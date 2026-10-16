@@ -277,6 +277,24 @@ extension NativeAnalyticsEvent {
         .init("ai_provider_selected", ["provider": .string(provider)])
     }
 
+    /// AI data-sharing consent (spec 2026-10-16 §5; native-only). Enum strings
+    /// only: `recipient` is the service the data would go to, `decision` is
+    /// `allowed | declined`, and `surface` names the feature that asked. Never
+    /// prompt text, names, amounts or key material.
+    static func aiConsentDecided(recipient: String, decision: String, surface: String) -> Self {
+        .init("ai_consent_decided", [
+            "recipient": .string(recipient),
+            "decision": .string(decision),
+            "surface": .string(surface),
+        ])
+    }
+
+    /// Fired when the owner withdraws consent for a recipient in Settings
+    /// (spec 2026-10-16 §5; native-only). Enum strings only.
+    static func aiConsentWithdrawn(recipient: String) -> Self {
+        .init("ai_consent_withdrawn", ["recipient": .string(recipient)])
+    }
+
     // MARK: API access (Roadmap Phase 23, open-API spec §9; native-only)
 
     /// Scope count only: never the key, its name, prefix or id.

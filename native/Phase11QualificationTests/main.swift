@@ -870,6 +870,8 @@ private let analyticsExclusions: [String: String] = [
 /// own-key/on-device spec (2026-10-16 §7) adds the two coach routing events.
 private let nativeOnlyEvents: [String: String] = [
     "ai_chat_backend_used": "Coach own-key/on-device spec 2026-10-16 §7 (native-only)",
+    "ai_consent_decided": "AI consent spec 2026-10-16 §5 (native-only)",
+    "ai_consent_withdrawn": "AI consent spec 2026-10-16 §5 (native-only)",
     "ai_provider_selected": "Coach own-key/on-device spec 2026-10-16 §7 (native-only)",
     "api_key_created": "Roadmap Phase 23 open API (native-only)",
     "api_key_revoked": "Roadmap Phase 23 open API (native-only)",
@@ -998,7 +1000,8 @@ private func testAnalyticsCatalog(root: URL, sources: [SourceFile]) {
     let catalogEvents = Set(catalog.events.keys)
     // 54: Phase 23 adds api_key_created and api_key_revoked (native-only).
     // 56: the coach adds ai_chat_backend_used and ai_provider_selected (native-only).
-    expectEqual(catalogEvents.count, 56, "Q4 the §9.5 catalog holds 56 events")
+    // 58: the AI consent adds ai_consent_decided and ai_consent_withdrawn (native-only).
+    expectEqual(catalogEvents.count, 58, "Q4 the §9.5 catalog holds 58 events")
 
     // RN call sites == catalog.
     let rn = rnTrackedEvents(root: root)
@@ -1049,7 +1052,7 @@ private func testAnalyticsCatalog(root: URL, sources: [SourceFile]) {
     let unwired = catalogEvents.subtracting(reachable)
     expectEqual(unwired, Set(analyticsExclusions.keys),
                 "Q4 every catalog event without a reachable native emission is a named exclusion")
-    expectEqual(reachable.count, 54, "Q4 54 of 56 catalog events are wired natively")
+    expectEqual(reachable.count, 54, "Q4 54 of 58 catalog events are wired natively")
     expectEqual(unreachable, [:], "Q4 every native emission site is reachable (12.00b.3 wired tax_settings_saved)")
     expect(reachable.contains("tax_settings_saved"), "Q4 tax_settings_saved is wired natively (12.00b.3, G2)")
     expect(live.contains("commitTaxSettings"),
