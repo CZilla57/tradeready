@@ -161,8 +161,7 @@ func makeStore(_ crashReporting: NativeCrashReporting, tag: String, directory ex
         widgetTimelineReloader: NoopReloader(),
         secureSettingsStore: hostTestSecureSettingsStore()
     )
-    store.coachAdvisoryAnthropicKeyOverride = ""
-    store.coachAdvisoryGroqKeyOverride = ""
+    store.coachOwnKeyOverride = (nil, "")
     return (store, directory)
 }
 
@@ -1134,8 +1133,11 @@ struct ErrorRedactionTests {
                "wiring: account deletion failures report (RN SettingsAccountScreen)")
         let app = read(root, "native/TradeReadyNative/TradeReadyNativeApp.swift")
         let live = app.range(of: "NativeCrashReporter.live()")
-        let storeInit = app.range(of: "AppStore(analytics: NativeAnalyticsTransport.live(), crashReporting: crashReporter)")
-        expect(live != nil && storeInit != nil && live!.lowerBound < storeInit!.lowerBound,
+        // The store init spans lines since it also takes the on-device coach
+        // tier (coach spec 2026-10-16 §5.1).
+        let storeInit = app.range(of: "let store = AppStore(")
+        let injected = storeInit.flatMap { app.range(of: "crashReporting: crashReporter", range: $0.upperBound..<app.endIndex) }
+        expect(live != nil && storeInit != nil && injected != nil && live!.lowerBound < storeInit!.lowerBound,
                "wiring: crash reporting starts before the store and is injected into it")
         let appStore = read(root, "native/TradeReadyNative/AppStore.swift")
         expect(appStore.contains("crashReporting.setUser(id: userID)") && appStore.contains("crashReporting.setUser(id: nil)"),

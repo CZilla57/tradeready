@@ -1049,7 +1049,7 @@ private func testAnalyticsCatalog(root: URL, sources: [SourceFile]) {
     let unwired = catalogEvents.subtracting(reachable)
     expectEqual(unwired, Set(analyticsExclusions.keys),
                 "Q4 every catalog event without a reachable native emission is a named exclusion")
-    expectEqual(reachable.count, 52, "Q4 52 of 54 catalog events are wired natively")
+    expectEqual(reachable.count, 54, "Q4 54 of 56 catalog events are wired natively")
     expectEqual(unreachable, [:], "Q4 every native emission site is reachable (12.00b.3 wired tax_settings_saved)")
     expect(reachable.contains("tax_settings_saved"), "Q4 tax_settings_saved is wired natively (12.00b.3, G2)")
     expect(live.contains("commitTaxSettings"),

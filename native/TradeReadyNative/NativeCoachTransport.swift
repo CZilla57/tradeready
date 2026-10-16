@@ -5,10 +5,11 @@ import FoundationNetworking
 
 // MARK: - Coach transport and provider routing (task 10.10, requirement C1)
 //
-// Port of `utils/aiService.ts`'s three transports plus the provider-precedence
-// routing `screens/ChatScreen.tsx#send` performs inline: the user's own
-// Anthropic key, then the user's own Groq key, then the authenticated backend
-// proxy (`backend-workers/src/routes/aiChat.js`, the live `/api/ai-chat`
+// Port of `utils/aiService.ts`'s three transports. RN's fixed precedence
+// (`screens/ChatScreen.tsx#send`: Anthropic key, then Groq key, then backend)
+// is replaced by the route function below (spec 2026-10-16 §2.1): the owner's
+// selected own-key provider, then the on-device tier, then the authenticated
+// backend proxy (`backend-workers/src/routes/aiChat.js`, the live `/api/ai-chat`
 // route — NOT the legacy `backend/api/ai-chat.js` Vercel proxy). Secure
 // provider keys are sent only in the `x-api-key` / `Authorization` request
 // headers — never interpolated into the prompt, an error message, or a log
@@ -45,38 +46,80 @@ enum NativeCoachModel {
     static let groq = "llama-3.1-8b-instant"
 }
 
-/// The provider RN's `ChatScreen.send` selects, in precedence order.
+/// The tier one coach turn routes to (§2.1), key-free. Built only from a
+/// `NativeCoachRoute`, so the `ai_chat_sent` provider value and the real
+/// routing can never disagree.
 enum NativeCoachProvider: Equatable, Sendable {
-    case anthropic(apiKey: String)
-    case groq(apiKey: String)
+    case ownKey(NativeAIProvider)
+    case onDevice
     case backend
+
+    init(route: NativeCoachRoute) {
+        switch route {
+        case .ownKey(let provider, _): self = .ownKey(provider)
+        case .onDevice: self = .onDevice
+        case .backend: self = .backend
+        }
+    }
+
+    /// The `ai_chat_sent` provider value (§7): the own provider's raw value,
+    /// `on_device` or `backend`.
+    var analyticsName: String {
+        switch self {
+        case .ownKey(let provider): return provider.analyticsName
+        case .onDevice: return "on_device"
+        case .backend: return "backend"
+        }
+    }
 }
 
-/// Final-review I4: key-free, display-safe description of the provider the
-/// coach will actually route to (Settings › AI Assistant, analytics). Built
-/// only from `NativeCoachTransport.provider(...)`'s precedence so the label,
-/// the `ai_chat_sent` provider value and the real routing can never disagree.
-/// Never carries the key itself.
+/// Final-review I4, extended by spec §3.5: key-free, display-safe description
+/// of where the coach routes (Settings › AI Assistant PROVIDER rows,
+/// analytics). Built only from a `NativeCoachRoute` plus the owner's
+/// selection, so the label, the `ai_chat_sent` provider value and the real
+/// routing can never disagree. Never carries the key itself.
 struct NativeCoachProviderSummary: Equatable, Sendable {
-    /// RN `ai_chat_sent` provider value: "anthropic" | "groq" | "backend".
+    static let ownKeyConnection = "Your API key on this device"
+    static let keyNotSetConnection = "Key not set — using the options below"
+    static let onDeviceService = "Apple Intelligence (on this device)"
+    static let onDeviceConnection = "Pricing, tax and longer questions use TradeReady AI"
+    static let backendService = "TradeReady AI"
+    static let backendConnection = "Backend managed"
+
+    let provider: NativeCoachProvider
+    /// The selected own provider whose key is not set (or not readable): the
+    /// §3.5 "Key not set" row. Routing has already moved on to on-device or
+    /// the backend.
+    let selectedWithoutKey: NativeAIProvider?
+    /// `ai_chat_sent` provider value: an own provider's raw value,
+    /// `on_device` or `backend`.
     let analyticsName: String
     let service: String
     let connection: String
 
-    init(provider: NativeCoachProvider) {
+    init(route: NativeCoachRoute, selection: NativeAIProvider?) {
+        provider = NativeCoachProvider(route: route)
+        analyticsName = provider.analyticsName
+        if case .ownKey(let own) = provider {
+            selectedWithoutKey = nil
+            service = own.displayName
+            connection = Self.ownKeyConnection
+            return
+        }
+        if let selection {
+            selectedWithoutKey = selection
+            service = selection.displayName
+            connection = Self.keyNotSetConnection
+            return
+        }
+        selectedWithoutKey = nil
         switch provider {
-        case .anthropic:
-            analyticsName = "anthropic"
-            service = "Anthropic (Claude)"
-            connection = "Your API key on this device"
-        case .groq:
-            analyticsName = "groq"
-            service = "Groq"
-            connection = "Your API key on this device"
-        case .backend:
-            analyticsName = "backend"
-            service = "TradeReady AI"
-            connection = "Backend managed"
+        case .onDevice:
+            service = Self.onDeviceService
+            connection = Self.onDeviceConnection
+        case .backend, .ownKey:
+            service = Self.backendService
+            connection = Self.backendConnection
         }
     }
 }
@@ -87,10 +130,6 @@ struct NativeCoachProviderSummary: Equatable, Sendable {
 enum NativeCoachTransportError: Error, Equatable, Sendable {
     /// Chat Completions / Anthropic call made with an empty key (§3.4).
     case missingKey(NativeAIProvider)
-    /// Shims for `missingKey(.anthropic)` / `missingKey(.groq)`; AppStore,
-    /// Settings and key tests still use them until Wave 3 removes them.
-    case missingAnthropicKey
-    case missingGroqKey
     case backendNotConfigured
     case signInRequired
     /// The provider (or backend) responded with its own error message.
@@ -104,10 +143,6 @@ enum NativeCoachTransportError: Error, Equatable, Sendable {
         switch self {
         case .missingKey(let provider):
             return "No AI key set. Add your \(provider.displayName) API key in Settings → AI Assistant."
-        case .missingAnthropicKey:
-            return "No AI key set. Add your Anthropic API key in Settings → AI Assistant."
-        case .missingGroqKey:
-            return "No AI key set. Add your Groq API key in Settings → AI Assistant."
         case .backendNotConfigured:
             return "Backend not configured."
         case .signInRequired:
@@ -124,8 +159,8 @@ enum NativeCoachTransportError: Error, Equatable, Sendable {
 
 // MARK: - Routing contracts (coach own-key providers and on-device tier)
 //
-// Types only: nothing above or below routes through them yet. Spec:
-// docs/superpowers/specs/2026-10-16-coach-on-device-model-design.md.
+// Spec: docs/superpowers/specs/2026-10-16-coach-on-device-model-design.md.
+// `AppStore.sendCoachTurn` computes the route and sends through it.
 
 /// Where one coach turn goes (§2.1).
 enum NativeCoachRoute: Equatable, Sendable {
@@ -164,6 +199,15 @@ struct NativeCoachReply: Equatable, Sendable {
     var text: String
     var answeredBy: NativeCoachAnsweredBy
     var fallback: NativeCoachFallbackReason?
+}
+
+/// An on-device turn fell back to the backend (§5.4) and the backend call
+/// then threw. `reason` is why on-device was skipped; `underlying` is the
+/// backend error exactly as a backend route would have thrown it (callers
+/// rethrow it unchanged, so the error bubble reads as today).
+struct NativeCoachFallbackBackendError: Error, Sendable {
+    let reason: NativeCoachFallbackReason
+    let underlying: any Error
 }
 
 /// The on-device generation seam (§5.1). The FoundationModels adapter lives
@@ -291,13 +335,24 @@ struct NativeCoachTransport: Sendable {
         }
     }
 
+    /// The backend half of an on-device fallback. A backend error is wrapped
+    /// in `NativeCoachFallbackBackendError` so the caller still learns the
+    /// backend was called and why (§2.2 sticky, §7 analytics); cancellation
+    /// is rethrown as-is.
     private func backendFallback(
         _ reason: NativeCoachFallbackReason,
         messages: [NativeCoachMessage],
         systemPrompt: String?,
         sessionBytes: Data?
     ) async throws -> NativeCoachReply {
-        let text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+        let text: String
+        do {
+            text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+        } catch let error as CancellationError {
+            throw error
+        } catch {
+            throw NativeCoachFallbackBackendError(reason: reason, underlying: error)
+        }
         return NativeCoachReply(text: text, answeredBy: .backend, fallback: reason)
     }
 
@@ -345,37 +400,10 @@ struct NativeCoachTransport: Sendable {
         }
     }
 
-    /// Provider precedence: user Anthropic key -> user Groq key -> backend proxy.
-    static func provider(anthropicKey: String, groqKey: String) -> NativeCoachProvider {
-        if !anthropicKey.isEmpty { return .anthropic(apiKey: anthropicKey) }
-        if !groqKey.isEmpty { return .groq(apiKey: groqKey) }
-        return .backend
-    }
-
-    /// Routes to the selected provider. `sessionBytes` is the opaque Supabase
-    /// session payload (only consulted on the backend path); it is never
-    /// logged and only its `access_token` field is read.
-    func sendMessage(
-        messages: [NativeCoachMessage],
-        systemPrompt: String?,
-        anthropicKey: String,
-        groqKey: String,
-        sessionBytes: Data?
-    ) async throws -> String {
-        switch Self.provider(anthropicKey: anthropicKey, groqKey: groqKey) {
-        case .anthropic(let key):
-            return try await sendClaude(messages: messages, systemPrompt: systemPrompt, apiKey: key)
-        case .groq(let key):
-            return try await sendGroq(messages: messages, systemPrompt: systemPrompt, apiKey: key)
-        case .backend:
-            return try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
-        }
-    }
-
     // MARK: Anthropic (`sendClaudeMessage`)
 
     func sendClaude(messages: [NativeCoachMessage], systemPrompt: String?, apiKey: String) async throws -> String {
-        guard !apiKey.isEmpty else { throw NativeCoachTransportError.missingAnthropicKey }
+        guard !apiKey.isEmpty else { throw NativeCoachTransportError.missingKey(.anthropic) }
         let recent = Array(messages.suffix(Self.maxHistory))
         var body: [String: Any] = [
             "model": NativeCoachModel.anthropic,
@@ -407,11 +435,10 @@ struct NativeCoachTransport: Sendable {
 
     // MARK: Chat Completions (`sendGroqMessage`, generalized per §3.4)
 
-    /// Groq keeps its own shim (and its `missingGroqKey` error) over the
-    /// generic sender; the request body is unchanged.
+    /// Groq through the generic sender (RN `sendGroqMessage`); the request
+    /// body is unchanged and an empty key is `missingKey(.groq)`.
     func sendGroq(messages: [NativeCoachMessage], systemPrompt: String?, apiKey: String) async throws -> String {
-        guard !apiKey.isEmpty else { throw NativeCoachTransportError.missingGroqKey }
-        return try await sendChatCompletions(provider: .groq, messages: messages, systemPrompt: systemPrompt, apiKey: apiKey)
+        try await sendChatCompletions(provider: .groq, messages: messages, systemPrompt: systemPrompt, apiKey: apiKey)
     }
 
     /// OpenAI-style Chat Completions for any catalog provider whose

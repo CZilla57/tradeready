@@ -5,8 +5,8 @@ import SwiftUI
 // Port of `screens/ChatScreen.tsx`. All policy lives elsewhere — 10.10's
 // `NativeCoachTransport`/`NativeCoachPrompt`/`NativeChatMarkdown`/
 // `NativeCoachQuickPrompts`, this task's own pure `NativeCoachTranscript`,
-// and `AppStore.sendCoachMessage`/`consumePendingCoachPrefill`/
-// `coachBusinessSnapshot`/`trackCoachMessageSent` — this view only renders
+// and `AppStore.sendCoachTurn`/`consumePendingCoachPrefill`/
+// `coachBusinessSnapshot` — this view only renders
 // and wires callbacks.
 //
 // Account-boundary note: this view carries NO AppStore-persisted transcript
@@ -195,7 +195,7 @@ struct CoachView: View {
         let text = NativeCoachInputLimit.clamp((override ?? input).trimmingCharacters(in: .whitespacesAndNewlines))
         guard !text.isEmpty, !sending else { return }
 
-        store.trackCoachMessageSent(sourceIsInsightPrefill: prefillIsInsightOriginated)
+        let sourceIsInsightPrefill = prefillIsInsightOriginated
         prefillIsInsightOriginated = false
         input = ""
 
@@ -216,10 +216,11 @@ struct CoachView: View {
         activeSendTask = Task {
             let outcome: NativeCoachTranscriptMessage
             do {
-                let reply = try await store.sendCoachMessage(
-                    history: history.map { NativeCoachMessage(role: $0.role == .user ? .user : .assistant, text: $0.text) }
+                let reply = try await store.sendCoachTurn(
+                    history: history.map { NativeCoachMessage(role: $0.role == .user ? .user : .assistant, text: $0.text) },
+                    sourceIsInsightPrefill: sourceIsInsightPrefill
                 )
-                outcome = NativeCoachTranscriptMessage(id: UUID().uuidString, role: .assistant, text: reply)
+                outcome = NativeCoachTranscriptMessage(id: UUID().uuidString, role: .assistant, text: reply.text)
             } catch let error as NativeCoachTransportError {
                 outcome = NativeCoachTranscriptMessage(
                     id: UUID().uuidString, role: .assistant,

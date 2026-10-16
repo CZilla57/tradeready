@@ -11,45 +11,8 @@ import Foundation
 // owner who saved it (`NativeAIProviderKeyOwnerTag`), and reads return it
 // only for that owner.
 extension NativeKeychainSecureSettingsStore {
-    /// The key saved by `ownerBinding`, trimmed; nil when absent, empty,
-    /// unreadable, untagged or another owner's. The coach reads through this,
-    /// so any of those routes to the backend.
-    func readAIProviderKey(_ kind: NativeAIProviderKeyKind, ownerBinding: String?) -> String? {
-        NativeAIProviderKeyOwnerTag.open(try? backend.read(key: kind.secureAccount), binding: ownerBinding)
-    }
-
-    /// The status row's view of the key: a read error is `.unreadable`, never
-    /// "Not set" (fix round 1, M5); an untagged item or another owner's is
-    /// "Not set", exactly like no item.
-    func aiProviderKeyState(_ kind: NativeAIProviderKeyKind, ownerBinding: String?) -> NativeAIProviderKeyPolicy.SavedState {
-        do {
-            let data = try backend.read(key: kind.secureAccount)
-            return NativeAIProviderKeyOwnerTag.open(data, binding: ownerBinding) == nil ? .notSet : .saved
-        } catch {
-            return .unreadable
-        }
-    }
-
-    /// Contract §11 save: a verified upsert of the key sealed with its
-    /// owner's tag, one Keychain item in one write.
-    func saveAIProviderKey(_ key: String, kind: NativeAIProviderKeyKind, ownerBinding: String) throws {
-        let data = try NativeAIProviderKeyOwnerTag.seal(key, binding: ownerBinding)
-        try backend.upsert(data, key: kind.secureAccount)
-        guard try backend.read(key: kind.secureAccount) == data else {
-            throw NativeSecureSettingsStoreError.verificationFailed(key: kind.secureAccount)
-        }
-    }
-
-    /// Contract §11 clear: a verified remove of the account.
-    func clearAIProviderKey(_ kind: NativeAIProviderKeyKind) throws {
-        try backend.remove(key: kind.secureAccount)
-        guard try backend.read(key: kind.secureAccount) == nil else {
-            throw NativeSecureSettingsStoreError.verificationFailed(key: kind.secureAccount)
-        }
-    }
-
     /// Phase 12 (L205.e): every account an AI provider credential can occupy —
-    /// the two keys above plus the migrated legacy `providerKey` and
+    /// every catalog provider's key plus the migrated legacy `providerKey` and
     /// `geminiKey` fields. Nothing reads the legacy fields after migration,
     /// but they are credentials, so the switch/recovery-exit boundary wipe
     /// removes them too (sign-out and deletion already do, through
@@ -72,12 +35,15 @@ extension NativeKeychainSecureSettingsStore {
     // MARK: Own-key providers (spec §3.2): per-provider keys and the selection
 
     /// The key saved by `ownerBinding` for `provider`, trimmed; nil when
-    /// absent, empty, unreadable, untagged or another owner's.
+    /// absent, empty, unreadable, untagged or another owner's. The coach reads
+    /// through this, so any of those moves its route past the own provider.
     func readAIKey(provider: NativeAIProvider, ownerBinding: String?) -> String? {
         NativeAIProviderKeyOwnerTag.open(try? backend.read(key: provider.secureAccount), binding: ownerBinding)
     }
 
-    /// `aiProviderKeyState` for any catalog provider.
+    /// The status row's view of the key: a read error is `.unreadable`, never
+    /// "Not set" (fix round 1, M5); an untagged item or another owner's is
+    /// "Not set", exactly like no item.
     func aiKeyState(provider: NativeAIProvider, ownerBinding: String?) -> NativeAIProviderKeyPolicy.SavedState {
         do {
             let data = try backend.read(key: provider.secureAccount)

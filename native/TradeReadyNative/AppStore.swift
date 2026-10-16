@@ -670,9 +670,17 @@ final class AppStore: ObservableObject {
     private let advisoryAITransport: any NativeAdvisoryAITransport
     /// Task 10.13 (C1): the coach transport, constructed once (mirrors
     /// `NativeInvoiceDeliveryService`'s injectable-per-instance shape).
-    /// Injectable so host tests exercise `sendCoachMessage` without a live
-    /// network call.
+    /// Injectable so host tests exercise `sendCoachTurn` without a live
+    /// network call. Its `onDevice` generator is the on-device tier (spec
+    /// 2026-10-16 §5.1); the route reads that tier's availability from it, so
+    /// routing and sending can never use two different generators.
     private let coachTransport: NativeCoachTransport
+    /// Spec 2026-10-16 §2.2: the conversation ticket of the turn that last
+    /// went to the backend. The conversation is sticky (stays on the backend)
+    /// only while that ticket is still current, so "New chat" (a generation
+    /// bump) and any owner change end it even without an explicit reset.
+    /// In memory only; never persisted.
+    private var coachBackendStickyTicket: NativeCoachConversationTicket?
     private var jobPhotoTransferInFlight = false
     private var initialSyncGateGeneration: UInt64 = 0
     private var initialSyncCompletedSubject: String?
@@ -735,13 +743,13 @@ final class AppStore: ObservableObject {
     /// leaves them nil and resolves the configured endpoints.
     var scheduleBookingRecoveryAdminService: NativeBookingAdministrationService?
     var scheduleBookingRecoveryPortalService: NativePortalAdministrationService?
-    /// Task 10.13 test seam: overrides for the coach provider keys so host
-    /// tests can force each provider-precedence branch deterministically,
-    /// the same way `scheduleBookingSessionOverride` avoids the real
-    /// Keychain for the session bytes. `nil` (the default) falls through to
-    /// `advisoryAnthropicKey`/`advisoryGroqKey`.
-    var coachAdvisoryAnthropicKeyOverride: String?
-    var coachAdvisoryGroqKeyOverride: String?
+    /// Task 10.13 test seam: overrides the coach's own-key read (the owner's
+    /// selected provider and its saved key) so host tests can force each
+    /// route deterministically, the same way `scheduleBookingSessionOverride`
+    /// avoids the real Keychain for the session bytes. `nil` (the default)
+    /// reads `coachProviderSelection` and `advisoryAIKey(_:)`; `(nil, "")`
+    /// forces "no own provider".
+    var coachOwnKeyOverride: (provider: NativeAIProvider?, key: String)?
 
     private enum PostSubscriptionDestination {
         case startingPoint(NativeTypedAccountState.Trade)
@@ -764,7 +772,11 @@ final class AppStore: ObservableObject {
     /// Task 11.07: `analytics` is the app's `NativeAnalyticsTransport.live()`;
     /// the no-op default keeps every other caller unchanged. Task 11.09:
     /// `crashReporting` is the app's `NativeCrashReporter.live()`, same rule.
+    /// Coach spec 2026-10-16 §5.1: `onDeviceCoach` is the app's
+    /// `NativeOnDeviceCoachFactory.liveIfAvailable()`; nil means no on-device
+    /// tier.
     convenience init(
+        onDeviceCoach: (any NativeOnDeviceCoachGenerating)? = nil,
         analytics: NativeAnalytics = NativeNoOpAnalytics(),
         crashReporting: NativeCrashReporting = NativeNoOpCrashReporting()
     ) {
@@ -777,6 +789,7 @@ final class AppStore: ObservableObject {
             automaticallyMigrateLegacyData: true,
             legacySourceEraser: .live(),
             pendingOpenURLConsumer: .live(),
+            onDeviceCoach: onDeviceCoach,
             analytics: analytics,
             crashReporting: crashReporting,
             recordsNativeRun: true
@@ -805,6 +818,7 @@ final class AppStore: ObservableObject {
         autopayService: (any NativeAutopayServing)? = nil,
         advisoryAITransport: (any NativeAdvisoryAITransport)? = nil,
         coachTransport: NativeCoachTransport? = nil,
+        onDeviceCoach: (any NativeOnDeviceCoachGenerating)? = nil,
         analytics: NativeAnalytics = NativeNoOpAnalytics(),
         crashReporting: NativeCrashReporting = NativeNoOpCrashReporting(),
         widgetTimelineReloader: any NativeWidgetTimelineReloading = NativeWidgetCenterTimelineReloader(),
@@ -836,7 +850,14 @@ final class AppStore: ObservableObject {
         self.injectedInvoiceDeliveryService = invoiceDeliveryService
         self.injectedAutopayService = autopayService
         self.advisoryAITransport = advisoryAITransport ?? NativeAITransport.live()
-        self.coachTransport = coachTransport ?? NativeCoachTransport(backendBaseURL: BuildEnvironment.backendBaseURL)
+        // Spec 2026-10-16 §5.1: the on-device tier rides on the coach
+        // transport. An injected transport keeps its own generator; one
+        // without a generator takes `onDeviceCoach`.
+        var resolvedCoachTransport = coachTransport ?? NativeCoachTransport(
+            backendBaseURL: BuildEnvironment.backendBaseURL, onDevice: onDeviceCoach
+        )
+        if resolvedCoachTransport.onDevice == nil { resolvedCoachTransport.onDevice = onDeviceCoach }
+        self.coachTransport = resolvedCoachTransport
         self.migrationJournal = Canonical.MigrationJournal(
             fileURL: fileURL.deletingLastPathComponent().appendingPathComponent("migration-journal.json")
         )
@@ -5465,17 +5486,26 @@ final class AppStore: ObservableObject {
     }
 
     /// Campaign drafting (spec §6.2): the coach transport with a dedicated
-    /// system prompt, never `sendCoachMessage`, so no BUSINESS DATA block is
-    /// sent. Provider order and auth are the coach's (user key, else the
-    /// backend `/api/ai-chat`); no new provider or model.
+    /// system prompt, never `sendCoachTurn`, so no BUSINESS DATA block is
+    /// sent. The owner's selected own-key provider when its key is saved,
+    /// else the backend `/api/ai-chat`. Never the on-device tier (coach spec
+    /// 2026-10-16 §13: campaigns are out of scope), so the route is computed
+    /// with on-device unavailable; no new provider or model.
     func sendCampaignDraftRequest(systemPrompt: String, userMessage: String) async throws -> String {
-        try await coachTransport.sendMessage(
+        let own = coachOwnKey()
+        let route = NativeCoachTransport.route(
+            ownProvider: own.provider,
+            ownKey: own.key,
+            onDeviceAvailable: false,
+            gateSaysComplex: false,
+            conversationUsedBackend: false
+        )
+        return try await coachTransport.sendMessage(
+            route: route,
             messages: [NativeCoachMessage(role: .user, text: userMessage)],
             systemPrompt: systemPrompt,
-            anthropicKey: effectiveAdvisoryAnthropicKey ?? "",
-            groqKey: effectiveAdvisoryGroqKey ?? "",
             sessionBytes: scheduleBookingSessionBytes(explicit: nil)
-        )
+        ).text
     }
 
     /// Applies only the direct, one-step lifecycle actions whose dependent
@@ -13295,29 +13325,26 @@ extension AppStore {
 
     /// The user's own Anthropic key, read from the secure store (never from the
     /// business snapshot). Nil means "no client key" — the transport then takes
-    /// the backend bearer path.
+    /// the backend bearer path. Receipt OCR and pricebook suggestions read it
+    /// whatever the coach selection is (coach spec 2026-10-16 §3.6).
+    var advisoryAnthropicKey: String? { advisoryAIKey(.anthropic) }
+
+    /// The verified owner's saved key for `provider`, from the secure store.
     /// Final review 1b: nil while a boundary wipe is pending, so the next
     /// owner's coach never uses the previous owner's key.
     /// Phase 12 (L286.5b review I1): and nil unless the key was saved by the
     /// verified owner (`NativeAIProviderKeyOwnerTag`), so a key whose wipe and
     /// pending state were both lost is still never read for another owner.
-    var advisoryAnthropicKey: String? {
-        isBoundaryStepPending(.aiKeyWipe) ? nil : secureSettingsStore.readAIProviderKey(.anthropic, ownerBinding: verifiedAccountBinding)
+    func advisoryAIKey(_ provider: NativeAIProvider) -> String? {
+        isBoundaryStepPending(.aiKeyWipe) ? nil : secureSettingsStore.readAIKey(provider: provider, ownerBinding: verifiedAccountBinding)
     }
 
-    /// The user's own Groq key, read from the secure store — mirrors
-    /// `advisoryAnthropicKey` exactly (task 10.13, coach provider routing).
-    var advisoryGroqKey: String? {
-        isBoundaryStepPending(.aiKeyWipe) ? nil : secureSettingsStore.readAIProviderKey(.groq, ownerBinding: verifiedAccountBinding)
-    }
-
-    // MARK: AI provider key entry (task 11.15)
+    // MARK: AI provider key entry (task 11.15; own-key providers, spec 2026-10-16 §3.2)
 
     /// Settings › AI Assistant: whether a key is saved (the page shows only
     /// "Saved", never the key).
-    func aiProviderKeyIsSaved(_ kind: NativeAIProviderKeyKind) -> Bool {
-        !isBoundaryStepPending(.aiKeyWipe)
-            && secureSettingsStore.readAIProviderKey(kind, ownerBinding: verifiedAccountBinding) != nil
+    func aiProviderKeyIsSaved(_ provider: NativeAIProvider) -> Bool {
+        advisoryAIKey(provider) != nil
     }
 
     /// The status row's state; a Keychain read error is `.unreadable`.
@@ -13325,26 +13352,70 @@ extension AppStore {
     /// Phase 12 (L286.5a): while the account-boundary wipe is pending, the key
     /// in the Keychain may be the previous owner's, so the row reads "Not set"
     /// without reading it — what it reads once the wipe completes, and what a
-    /// kind the previous owner never saved reads — and offers no Remove. That
-    /// matches the closed change gate (`canChangeAIProviderKeys`) and the
-    /// coach, which already treats both keys as absent (`advisory*Key`).
+    /// provider the previous owner never saved reads — and offers no Remove.
+    /// That matches the closed change gate (`canChangeAIProviderKeys`) and the
+    /// coach, which already treats every key as absent (`advisoryAIKey`).
     /// Review I1: another owner's key, or an untagged one, reads "Not set" too.
-    func aiProviderKeyState(_ kind: NativeAIProviderKeyKind) -> NativeAIProviderKeyPolicy.SavedState {
+    func aiProviderKeyState(_ provider: NativeAIProvider) -> NativeAIProviderKeyPolicy.SavedState {
         isBoundaryStepPending(.aiKeyWipe)
             ? .notSet
-            : secureSettingsStore.aiProviderKeyState(kind, ownerBinding: verifiedAccountBinding)
+            : secureSettingsStore.aiKeyState(provider: provider, ownerBinding: verifiedAccountBinding)
     }
 
     /// Saves (or, for an empty entry, clears) a user key in the secure store
-    /// the coach reads. The page, `coachProviderSummary` and the next coach
-    /// send all follow at once. Policy: `NativeAIProviderKeyPolicy`.
-    func setAIProviderKey(_ kind: NativeAIProviderKeyKind, entry: String) -> NativeAIProviderKeyChange {
-        applyAIProviderKey(NativeAIProviderKeyPolicy.outcome(for: entry, kind: kind, canChange: canChangeAIProviderKeys), kind: kind)
+    /// the coach reads, under that provider's own account (other providers'
+    /// keys and the selection are untouched). The page, `coachProviderSummary`
+    /// and the next coach send all follow at once. Policy:
+    /// `NativeAIProviderKeyPolicy`.
+    func setAIProviderKey(_ provider: NativeAIProvider, entry: String) -> NativeAIKeyChange {
+        applyAIProviderKey(NativeAIProviderKeyPolicy.outcome(for: entry, provider: provider, canChange: canChangeAIProviderKeys), provider: provider)
     }
 
-    /// The explicit Remove action.
-    func clearAIProviderKey(_ kind: NativeAIProviderKeyKind) -> NativeAIProviderKeyChange {
-        applyAIProviderKey(NativeAIProviderKeyPolicy.clearOutcome(canChange: canChangeAIProviderKeys), kind: kind)
+    /// The explicit Remove action: only this provider's key.
+    func clearAIProviderKey(_ provider: NativeAIProvider) -> NativeAIKeyChange {
+        applyAIProviderKey(NativeAIProviderKeyPolicy.clearOutcome(canChange: canChangeAIProviderKeys), provider: provider)
+    }
+
+    /// Spec §3.5 "Remove all keys": every provider's key and the selection.
+    /// Refused (false) while keys cannot change; a Keychain failure is false
+    /// too, after every account was attempted.
+    @discardableResult
+    func removeAllAIProviderKeys() -> Bool {
+        guard canChangeAIProviderKeys else { return false }
+        defer { objectWillChange.send() }
+        do {
+            try secureSettingsStore.clearAllAIProviderKeys()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The coach's own-key provider selection for the verified owner (spec
+    /// §3.2): the stored one, or when none is stored the RN-era default
+    /// (Anthropic if its key is saved, else Groq, else None). Nil while a
+    /// boundary wipe is pending, like the keys.
+    var coachProviderSelection: NativeAIProvider? {
+        isBoundaryStepPending(.aiKeyWipe)
+            ? nil
+            : secureSettingsStore.readAIProviderSelection(ownerBinding: verifiedAccountBinding)
+    }
+
+    /// The Settings picker: persists the selection (nil = None) for the
+    /// verified owner and emits `ai_provider_selected` (§7) with the raw value
+    /// or `none`. Keys are untouched. Refused (false) while keys cannot change
+    /// or when the Keychain write fails; nothing is emitted then.
+    @discardableResult
+    func setCoachProvider(_ provider: NativeAIProvider?) -> Bool {
+        guard canChangeAIProviderKeys, let ownerBinding = verifiedAccountBinding else { return false }
+        defer { objectWillChange.send() }
+        do {
+            try secureSettingsStore.saveAIProviderSelection(provider, ownerBinding: ownerBinding)
+        } catch {
+            return false
+        }
+        emitAnalytics(.aiProviderSelected(provider?.rawValue ?? "none"))
+        return true
     }
 
     /// Keys are owner-bound: they change only for a signed-in owner and never
@@ -13359,8 +13430,9 @@ extension AppStore {
             && !isBoundaryStepPending(.aiKeyWipe)
     }
 
-    /// Task 11.15 fix round 1: removes both provider keys (entered or migrated)
-    /// from the injected secure store at an account boundary that does not run
+    /// Task 11.15 fix round 1: removes every provider key (entered or
+    /// migrated) and the coach provider selection
+    /// (`accountBoundaryAIKeyAccounts`) from the injected secure store at an account boundary that does not run
     /// the full scrub (account switch, password-recovery exits). Each account
     /// is removed independently with a verified remove, and every account is
     /// attempted even when one fails. Phase 12 (L205.e): the migrated legacy
@@ -13374,6 +13446,10 @@ extension AppStore {
     /// `retryAccountScrub`, or the switch's own second wipe. The failure is
     /// counted and logged without key material or account.
     private func wipeAIProviderKeysForAccountBoundary() {
+        // Spec 2026-10-16 §2.2: an account boundary also ends the coach's
+        // sticky-backend state (the ticket would already be stale for a new
+        // owner; this covers boundaries that keep the binding).
+        coachBackendStickyTicket = nil
         do {
             try runDurableBoundaryStep(.aiKeyWipe) {
                 var firstFailure: Error?
@@ -13393,19 +13469,19 @@ extension AppStore {
 
     private func applyAIProviderKey(
         _ outcome: NativeAIProviderKeyPolicy.Outcome,
-        kind: NativeAIProviderKeyKind
-    ) -> NativeAIProviderKeyChange {
+        provider: NativeAIProvider
+    ) -> NativeAIKeyChange {
         let store = secureSettingsStore
         let ownerBinding = verifiedAccountBinding
         let change = NativeAIProviderKeyPolicy.apply(
             outcome,
-            kind: kind,
+            provider: provider,
             save: {
                 // `canChangeAIProviderKeys` already required the owner.
                 guard let ownerBinding else { throw NativeSecureSettingsStoreError.unavailable }
-                try store.saveAIProviderKey($0, kind: kind, ownerBinding: ownerBinding)
+                try store.saveAIKey($0, provider: provider, ownerBinding: ownerBinding)
             },
-            clear: { try store.clearAIProviderKey(kind) }
+            clear: { try store.clearAIKey(provider: provider) }
         )
         // `coachProviderSummary` and `aiProviderKeyIsSaved` read the store.
         objectWillChange.send()
@@ -14040,11 +14116,27 @@ extension AppStore {
         return prompt
     }
 
-    /// Task 10.13 (C1/C2): one coach turn, routed through 10.10's transport.
-    /// `history` must already include the just-appended user message —
-    /// `MAX_HISTORY` slicing happens inside `NativeCoachTransport`, so this
-    /// method does not re-slice or otherwise touch the transcript.
-    func sendCoachMessage(history: [NativeCoachMessage]) async throws -> String {
+    /// One coach turn (task 10.13 C1/C2; spec 2026-10-16 §2, §7). `history`
+    /// must already include the just-appended user message — `MAX_HISTORY`
+    /// slicing happens inside `NativeCoachTransport`, so this method does not
+    /// re-slice or otherwise touch the transcript.
+    ///
+    /// The route (§2.1): the selected own provider when its key reads
+    /// non-empty for the verified owner; else on-device when the tier is
+    /// available, the conversation has not used the backend and the
+    /// complexity gate (§4) passes; else the backend. `ai_chat_sent` carries
+    /// the planned route and fires before the network await (RN parity);
+    /// `ai_chat_backend_used` fires once when the backend is called without an
+    /// own provider. The system prompt is the same for every tier.
+    func sendCoachTurn(history: [NativeCoachMessage], sourceIsInsightPrefill: Bool) async throws -> NativeCoachReply {
+        let ticket = coachConversationTicket()
+        let latest = history.last(where: { $0.role == .user })?.text ?? ""
+        let rule = NativeCoachComplexity.classify(latest: latest, priorMessageCount: max(0, history.count - 1))
+        let route = coachRoute(gateSaysComplex: rule != nil, conversationUsedBackend: coachConversationUsedBackend)
+        emitAnalytics(.aiChatSent(
+            sourceIsInsightPrefill ? .insightPrefill : .organic,
+            provider: NativeCoachProvider(route: route).analyticsName
+        ))
         guard let canonicalSettings = coachCanonicalSettings() else {
             throw NativeCoachTransportError.unavailable
         }
@@ -14056,16 +14148,85 @@ extension AppStore {
         // override is set) rather than reading the Keychain directly, so host
         // tests never depend on live system Keychain state.
         let sessionBytes = scheduleBookingSessionBytes(explicit: nil)
-        return try await coachTransport.sendMessage(
-            messages: history,
-            systemPrompt: systemPrompt,
-            anthropicKey: effectiveAdvisoryAnthropicKey ?? "",
-            groqKey: effectiveAdvisoryGroqKey ?? "",
-            sessionBytes: sessionBytes
+        // A backend route is attempted from here on, so it counts (event and
+        // sticky) whether or not the backend call then succeeds.
+        if case .backend(let reason) = route {
+            emitAnalytics(.aiChatBackendUsed(
+                reason: reason.rawValue,
+                detail: reason == .complex ? rule?.rawValue : nil
+            ))
+            markCoachConversationUsedBackend(ticket)
+        }
+        let reply: NativeCoachReply
+        do {
+            reply = try await coachTransport.sendMessage(
+                route: route, messages: history, systemPrompt: systemPrompt, sessionBytes: sessionBytes
+            )
+        } catch let fallback as NativeCoachFallbackBackendError {
+            // On-device failed and the backend fallback then threw: the
+            // backend was still called. The caller sees the backend error
+            // exactly as a backend route would throw it.
+            recordCoachOnDeviceFallback(fallback.reason, ticket: ticket)
+            throw fallback.underlying
+        }
+        if case .onDevice = route, reply.answeredBy == .backend {
+            recordCoachOnDeviceFallback(reply.fallback ?? .other, ticket: ticket)
+        }
+        return reply
+    }
+
+    /// An on-device turn fell back to the backend (§5.4): one
+    /// `ai_chat_backend_used(on_device_failed, reason)` and the conversation
+    /// becomes sticky (§2.2).
+    private func recordCoachOnDeviceFallback(_ reason: NativeCoachFallbackReason, ticket: NativeCoachConversationTicket) {
+        emitAnalytics(.aiChatBackendUsed(reason: "on_device_failed", detail: reason.rawValue))
+        markCoachConversationUsedBackend(ticket)
+    }
+
+    /// Spec §2.2: the current conversation already used the backend, so its
+    /// next turns stay there until "New chat" or an account boundary. Never
+    /// persisted.
+    var coachConversationUsedBackend: Bool {
+        guard let coachBackendStickyTicket else { return false }
+        return coachBackendStickyTicket == coachConversationTicket()
+    }
+
+    /// Records a backend turn for the conversation `ticket` names, unless
+    /// "New chat" or an owner change has since moved on from it.
+    private func markCoachConversationUsedBackend(_ ticket: NativeCoachConversationTicket) {
+        guard coachReplyStillValid(ticket) else { return }
+        coachBackendStickyTicket = ticket
+    }
+
+    /// Whether the on-device tier can answer right now (§5.1): the coach
+    /// transport's generator, so routing and sending read the same one.
+    private var coachOnDeviceAvailable: Bool {
+        coachTransport.onDevice?.isAvailable ?? false
+    }
+
+    /// The coach's own-key inputs for the verified owner: the selection and
+    /// that provider's saved key (empty when it has none, or it is unreadable
+    /// or pending a boundary wipe — the route then falls through, §2.1).
+    private func coachOwnKey() -> (provider: NativeAIProvider?, key: String) {
+        if let coachOwnKeyOverride { return coachOwnKeyOverride }
+        guard let selection = coachProviderSelection else { return (nil, "") }
+        return (selection, advisoryAIKey(selection) ?? "")
+    }
+
+    /// The §2.1 route for the current owner, tier availability and the given
+    /// per-turn inputs. The one place the coach's route is computed.
+    private func coachRoute(gateSaysComplex: Bool, conversationUsedBackend: Bool) -> NativeCoachRoute {
+        let own = coachOwnKey()
+        return NativeCoachTransport.route(
+            ownProvider: own.provider,
+            ownKey: own.key,
+            onDeviceAvailable: coachOnDeviceAvailable,
+            gateSaysComplex: gateSaysComplex,
+            conversationUsedBackend: conversationUsedBackend
         )
     }
 
-    /// Test-only (task 10.13): the exact system prompt `sendCoachMessage`
+    /// Test-only (task 10.13): the exact system prompt `sendCoachTurn`
     /// would build for the current canonical settings + business snapshot,
     /// without making a network call — proves the wiring (which settings,
     /// which snapshot) independently of 10.10's own `NativeCoachPrompt`
@@ -14074,9 +14235,6 @@ extension AppStore {
         guard let canonicalSettings = coachCanonicalSettings() else { return nil }
         return NativeCoachPrompt.buildSystemPrompt(settings: canonicalSettings, snapshot: coachBusinessSnapshot())
     }
-
-    private var effectiveAdvisoryAnthropicKey: String? { coachAdvisoryAnthropicKeyOverride ?? advisoryAnthropicKey }
-    private var effectiveAdvisoryGroqKey: String? { coachAdvisoryGroqKeyOverride ?? advisoryGroqKey }
 
     /// The canonical settings for the coach system prompt. Prefers the live
     /// in-memory canonical snapshot (so the exact trade id / rate values
@@ -14089,26 +14247,17 @@ extension AppStore {
         return try? CanonicalUIAdapters.canonical(from: settings)
     }
 
-    /// RN's `ai_chat_sent` event (`screens/ChatScreen.tsx#send`). `source`
-    /// distinguishes an insight-originated prefill from an organic send
-    /// (ruling R4); `provider` mirrors RN's `settings?.anthropicKey ?
-    /// 'anthropic' : settings?.groqKey ? 'groq' : 'backend'` via 10.10's own
-    /// provider-precedence rule, so the two can never disagree.
-    func trackCoachMessageSent(sourceIsInsightPrefill: Bool) {
-        emitAnalytics(.aiChatSent(
-            sourceIsInsightPrefill ? .insightPrefill : .organic,
-            provider: coachProviderSummary.analyticsName
-        ))
-    }
-
-    /// Final-review I4: the provider the coach will actually route to right
-    /// now, for Settings › AI Assistant — the same key inputs
-    /// `sendCoachMessage` passes to `NativeCoachTransport.provider(...)`, so
-    /// the label can never disagree with the real routing. Key-free.
+    /// Settings › AI Assistant PROVIDER rows (§3.5): the coach's tier for the
+    /// next simple turn of a new conversation — own provider with a key, own
+    /// provider selected without one, on-device, or backend. Built by
+    /// `coachRoute` from the same selection, key and availability inputs
+    /// `sendCoachTurn` routes by, so the label can never disagree with the
+    /// real routing. Key-free.
     var coachProviderSummary: NativeCoachProviderSummary {
-        NativeCoachProviderSummary(provider: NativeCoachTransport.provider(
-            anthropicKey: effectiveAdvisoryAnthropicKey ?? "",
-            groqKey: effectiveAdvisoryGroqKey ?? ""))
+        NativeCoachProviderSummary(
+            route: coachRoute(gateSaysComplex: false, conversationUsedBackend: false),
+            selection: coachOwnKey().provider
+        )
     }
 
     /// Task 10.13 fix round 1: call on every "New chat" tap so a reply
@@ -14120,6 +14269,9 @@ extension AppStore {
     /// already baked into the ticket.
     func bumpCoachConversationGeneration() {
         coachConversationGeneration &+= 1
+        // Spec 2026-10-16 §2.2: "New chat" (and every account boundary that
+        // bumps the generation) ends the sticky-backend conversation.
+        coachBackendStickyTicket = nil
     }
 
     /// Task 10.13 fix round 1: the ticket `CoachView.send()` must capture
