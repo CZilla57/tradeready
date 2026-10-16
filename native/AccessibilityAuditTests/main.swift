@@ -908,6 +908,12 @@ let viewFileInventory: Set<String> = [
     // refusals are text alerts; the explainer sheet's points wrap at every
     // Dynamic Type size; the Today row is a labelled button.
     "N/NativeCalendarSyncSettingsView.swift",
+    // AI data-sharing consent (spec 2026-10-16 §3), reviewed: text styles that
+    // wrap at every Dynamic Type size inside a scroll view, header traits on the
+    // title and section labels, Allow labelled "Allow sending to {name}" and a
+    // bordered Not now, both with 44pt minimum height and full width, a text
+    // Privacy Policy link, and no color-only meaning.
+    "N/NativeAIConsentSheet.swift",
     // Phase 23 (open API), reviewed: each key row reads as one element with a
     // spoken summary and its status as text (never color alone); Rotate key…
     // and Revoke key… are text-titled rows with hints, Revoke through
