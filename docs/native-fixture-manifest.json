@@ -87,7 +87,7 @@
    "testSources": [
     {
      "path": "native/AIProviderKeyTests",
-     "sha256": "a402c40e1057c19cabd17e8beb18173c166c2b5562f7988fb7b564cf7acb16f5"
+     "sha256": "bc14d3c15792df7151f6ef8d6aade6f306f0fe827662fd62a64222185a8291da"
     }
    ],
    "fixtures": []
@@ -98,7 +98,7 @@
    "testSources": [
     {
      "path": "native/AnalyticsEventTests",
-     "sha256": "16c30e35a1e3653f3f82dc539c141d84b3ffdf1293042d44c6b46a2df79163c7"
+     "sha256": "646180f9533f2912150ae1a57831871ff2271828891939dc329b10a2b185f95c"
     }
    ],
    "fixtures": []
@@ -109,7 +109,7 @@
    "testSources": [
     {
      "path": "native/AnalyticsTransportTests",
-     "sha256": "19f58d0babb0c73059fc7cd09668619f6203836863744bc7feab1f2fd54f0e9b"
+     "sha256": "6b3bcc318bdede53ce918189818790289f957c2b966dfc07914ea58890400c81"
     }
    ],
    "fixtures": []
@@ -495,7 +495,7 @@
    "testSources": [
     {
      "path": "native/CoachTransportTests",
-     "sha256": "a4547d44cd3266de9665a8057783f978992c01ddd3f2572eae394f7ae935bbef"
+     "sha256": "f9dbc5968f880e78820c62f0868dd30ab5cbc3852ffa7fbf151738229fb5c424"
     }
    ],
    "fixtures": []
@@ -655,7 +655,7 @@
    "testSources": [
     {
      "path": "native/ErrorRedactionTests",
-     "sha256": "d52188a2bd91be0a4533e88ef2766861157d4a34a4ae2db94e1f165e01aa24e6"
+     "sha256": "b30c8e8488ad30f8eee63249311241a46177aa88aa2828c80c3103e92c9fc2ed"
     }
    ],
    "fixtures": []
@@ -1328,7 +1328,7 @@
    "testSources": [
     {
      "path": "native/Phase11QualificationTests",
-     "sha256": "fa82b79090949df79d9b189e8458a9043e24694dc736a54585fd84e916cda49a"
+     "sha256": "a77a7495e5b3d86a337e9b5c35489cc83c3be212c829f8ea3ef7768feeb1c0bf"
     }
    ],
    "fixtures": []
@@ -1748,7 +1748,7 @@
    "testSources": [
     {
      "path": "native/StoreIntegrationTests",
-     "sha256": "5508821ef16144722ed45b9e66e9508a83119d3a3a1bff9fd060158b9dda9ddc"
+     "sha256": "8a3e5caf7edc4fdcbf71b7228e27a1cca936a94db7939e74e07b5e3b18bc9294"
     },
     {
      "path": "native/CanonicalTests",
@@ -1817,7 +1817,7 @@
    "testSources": [
     {
      "path": "native/SupportDiagnosticsTests",
-     "sha256": "388559df71994b92c7580d61e89fd16a66db964420b67c05056af04f71d3b3db"
+     "sha256": "627425ab48d73dfdc550eaa2cd72bdade37e583aaaca0c8c7d5ef746a8c766ad"
     }
    ],
    "fixtures": []
