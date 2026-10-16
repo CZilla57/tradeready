@@ -16,7 +16,7 @@
 - **Routing is one provider choice with no fallback.** `NativeCoachTransport.provider(anthropicKey:groqKey:)` (`native/TradeReadyNative/NativeCoachTransport.swift:145`) returns `.anthropic`, `.groq` or `.backend` by key presence. `sendMessage` (`:154`) switches once. A thrown error ends the turn as an error bubble.
 - **Each turn is stateless.** `AppStore.sendCoachMessage` (`native/TradeReadyNative/AppStore.swift:14047`) rebuilds the system prompt from live data (`NativeCoachPrompt.buildSystemPrompt`) and passes the whole transcript. The transport keeps the last `maxHistory = 20` messages and asks for `maxTokens = 600` (`NativeCoachTransport.swift:129-130`).
 - **Groq already uses the OpenAI-style Chat Completions shape.** `sendGroq` sends a `system` message plus history, Bearer auth, `max_tokens`, `temperature: 0.7`, and reads `choices[0].message.content` and `error.message`. Its RN-parity behavior is pinned by `native/CoachTransportTests/main.swift`.
-- **Cancellation already exists.** "New chat" cancels `activeSendTask` (`native/TradeReadyNative/CoachView.swift:216`), and the ticket guard drops stale replies. A fallback must not survive a cancel.
+- **Cancellation already exists.** "New chat" cancels `activeSendTask` (`native/TradeReadyNative/CoachView.swift:79`; the send path cancels at `:215`), and the ticket guard drops stale replies. A fallback must not survive a cancel.
 
 ### Provider identity, keys and storage
 - **The provider identity is shared by three places that must agree:**
@@ -45,7 +45,7 @@
 
   The Worker does not validate the provider string.
 - **`ai_chat_sent` fires before the send** (`CoachView.swift:198`), matching RN. It can only report the *planned* route.
-- **Settings privacy copy states where data goes.** "It is sent to the provider above" (`native/TradeReadyNative/SettingsView.swift:708`).
+- **Settings privacy copy states where data goes.** "It is sent to the provider above" (`native/TradeReadyNative/SettingsView.swift:709`).
 
 ### Platform and tests
 - **Toolchain and OS.** Xcode 27.1 / iOS 27.1 SDK is installed. The deployment target is **iOS 17.0**. The project uses file-system-synchronized groups, so new Swift files need no `pbxproj` edit.
@@ -317,7 +317,7 @@ The on-device call runs under a 45-second budget. If it runs out, generation is 
 - Backend replies get no caption, as today (§12 D3).
 - The caption is not part of the copied text.
 
-### 6.2 Privacy copy (`SettingsView.swift:708`)
+### 6.2 Privacy copy (`SettingsView.swift:709`)
 
 The privacy text depends on the route:
 

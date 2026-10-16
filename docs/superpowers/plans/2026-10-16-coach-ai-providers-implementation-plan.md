@@ -229,7 +229,7 @@ This wave exists so Wave 2 can run in parallel against fixed types.
   - the PROVIDER rows;
   - the route-specific PRIVACY copy.
 - **Accessibility:** labels on the picker and buttons, following the existing pattern in the file.
-- **Verify:** `run-accessibility-audit-tests.sh` and `run-layout-metrics-tests.sh`. Both fail on master today: compare the failure list against the 0.2 baseline, so no new failures.
+- **Verify:** `run-accessibility-audit-tests.sh` and `run-layout-metrics-tests.sh`. Both were fully green at the 0.2 baseline, so any failure is new and must be fixed.
 
 ### 4B Reply caption (Haiku; escalate to Sonnet on a compile failure)
 
@@ -293,11 +293,11 @@ These are already written into the spec. Record them in spec §14 at close.
 
 | Step | Model | State | Result / notes |
 |---|---|---|---|
-| 0.1 setup | orchestrator | not started | |
-| 0.2 baseline | Haiku | not started | |
-| 0.3 provider facts | Haiku | not started | |
-| 1 contracts | Sonnet | not started | |
-| 2A gate | Sonnet | not started | |
+| 0.1 setup | orchestrator | done | Worktree `.claude/worktrees/coach-ai-providers` on `feat/coach-ai-providers` from master d5aa1133; spec+plan committed 63c6381d |
+| 0.2 baseline | Haiku | done | All 12 runners green incl. accessibility-audit (2288/2288) and layout-metrics (1110/1110) — Wave 4 must add no failures. Two spec line drifts fixed (CoachView :79, SettingsView :709) |
+| 0.3 provider facts | Haiku | done | Spec §14.1; orchestrator verified gaps → §14.2 (Gemini deferred: AQ. keys; reasoning off via extra body; kimi-k2.6; openrouter/auto). Commit e04543bb |
+| 1 contracts | Sonnet | running | Worktree `coach-ai-providers-contracts` |
+| 2A gate | Sonnet | done | Branch `feat/coach-ai-providers-gate` 5bb83385; inflection suffixes + list-marker fix added in follow-up; runner green (orchestrator re-ran) |
 | 2B key layer | Sonnet | not started | |
 | 2C transport | Sonnet | not started | |
 | 2D adapter | Sonnet | not started | |
