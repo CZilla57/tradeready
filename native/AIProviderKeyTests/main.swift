@@ -302,7 +302,23 @@ func testPickerAndPrivacyCopy() {
         expect(own.contains("sent to \(provider.displayName) under your own account with them, and their terms and data-handling policies apply."),
                "\(provider.rawValue) privacy copy names the provider (§6.2)")
         expect(!own.contains("TradeReady AI"), "\(provider.rawValue) privacy copy does not mention the backend")
+        // §6.2 / D9: a provider's data-location notice appears in both the
+        // PRIVACY copy and the key-card hint, and only where there is one.
+        if let notice = provider.dataLocationNotice {
+            expect(own.hasSuffix(notice), "\(provider.rawValue) privacy copy ends with its data-location notice")
+            expect(provider.hint.hasSuffix(notice), "\(provider.rawValue) hint ends with its data-location notice")
+        } else {
+            expect(own.hasSuffix("data-handling policies apply."), "\(provider.rawValue) privacy copy carries no location claim")
+        }
     }
+    expectEqual(NativeAIProvider.deepseek.dataLocationNotice,
+                "DeepSeek's privacy policy says it collects, processes and stores personal data in the People's Republic of China.",
+                "DeepSeek notice names the People's Republic of China (D9)")
+    expectEqual(NativeAIProvider.kimi.dataLocationNotice,
+                "Moonshot AI's privacy policy says it stores data on servers in Singapore.",
+                "Moonshot notice names Singapore (D9)")
+    expectEqual(NativeAIProvider.allCases.filter { $0.dataLocationNotice != nil }, [.deepseek, .kimi],
+                "only DeepSeek and Moonshot carry a data-location notice")
     expect(P.privacyText(for: .onDevice).hasPrefix("Simple requests are answered on your iPhone and your business summary stays on it."), "on-device privacy copy (§6.2)")
     expect(P.privacyText(for: .onDevice).contains("sent to TradeReady AI with the same summary."), "on-device copy says what leaves the device")
     expect(P.privacyText(for: .backend).hasSuffix("It is sent to the provider above."), "backend privacy copy is unchanged")

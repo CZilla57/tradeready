@@ -106,7 +106,9 @@ enum NativeAIProviderKeyPolicy {
     static func privacyText(for route: PrivacyRoute) -> String {
         switch route {
         case .ownProvider(let provider):
-            return "Each coach message includes \(businessSummary) so the coach can answer questions about your business. It is sent to \(provider.displayName) under your own account with them, and their terms and data-handling policies apply."
+            let base = "Each coach message includes \(businessSummary) so the coach can answer questions about your business. It is sent to \(provider.displayName) under your own account with them, and their terms and data-handling policies apply."
+            guard let notice = provider.dataLocationNotice else { return base }
+            return "\(base) \(notice)"
         case .onDevice:
             return "Simple requests are answered on your iPhone and your business summary stays on it. Pricing, tax, math and longer questions, and anything the on-device model can't answer, are sent to TradeReady AI with the same summary."
         case .backend:

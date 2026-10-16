@@ -172,9 +172,33 @@ enum NativeAIProvider: String, CaseIterable, Sendable {
         extraBody.mapValues { $0.jsonObject }
     }
 
+    /// Where the provider says it stores data, quoted from its own privacy
+    /// policy (checked 2026-10-16, spec §6.2 / §12 D9). `nil` where the app
+    /// makes no claim. Shown in the key card and the PRIVACY notice.
+    /// DeepSeek: cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html.
+    /// Moonshot: platform.kimi.ai/docs/agreement/userprivacy (the international
+    /// platform this app calls, operated by Moonshot AI PTE. LTD.).
+    var dataLocationNotice: String? {
+        switch self {
+        case .deepseek:
+            return "DeepSeek's privacy policy says it collects, processes and stores personal data in the People's Republic of China."
+        case .kimi:
+            return "Moonshot AI's privacy policy says it stores data on servers in Singapore."
+        case .anthropic, .openai, .xai, .groq, .openrouter:
+            return nil
+        }
+    }
+
     /// Settings hint. Groq and Anthropic reuse the RN copy; the Anthropic key
     /// also powers receipt scanning and pricebook suggestions (spec §3.6).
+    /// Ends with `dataLocationNotice` where there is one, so it is seen
+    /// before a key is saved.
     var hint: String {
+        guard let notice = dataLocationNotice else { return baseHint }
+        return "\(baseHint) \(notice)"
+    }
+
+    private var baseHint: String {
         switch self {
         case .anthropic:
             return "Anthropic (Claude) API key — powers the AI coach when selected. Also used for receipt scanning and pricebook suggestions. Get one at console.anthropic.com."

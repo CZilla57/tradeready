@@ -87,7 +87,7 @@
    "testSources": [
     {
      "path": "native/AIProviderKeyTests",
-     "sha256": "de9e98f5713e56fce14787bde96b0449de977ad960f613e0228adaa7f80dc7e8"
+     "sha256": "79b944ad8bdbfe437fe8abea350e63a7500d5ff809065a73a66b859d739091b1"
     }
    ],
    "fixtures": []
