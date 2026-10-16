@@ -188,11 +188,11 @@ There is no Fable review. This change handles no credentials or money: it gates 
 | 2B consent sheet | Sonnet | done | Merged 4c9651a9. Registered in a11y viewFileInventory and layout scrollRootInventory; a11y 2306/2306, layout 1119/1119 |
 | 2C analytics + docs | Haiku | done | 70a748e2, merged 1413bcf3. analytics-event 590, transport 227 green; phase11 1 expected FAIL until Wave 3. Runsheet AI-21..AI-26 |
 | merge + compile | orchestrator | done | Release BUILD SUCCEEDED (same non-fatal appintentsnltrainingprocessor SSU log line seen intermittently in the coach run) |
-| 3 AppStore | Opus | running | worktree `ai-consent-integration` |
-| aggregate after 3 | orchestrator | not started | |
-| 4A CoachView | Sonnet | not started | |
-| 4B entry points | Sonnet | not started | |
-| 4C Settings | Sonnet | not started | |
+| 3 AppStore | Opus | done | Merged 674189aa. Guards on every send path; follow-up: with no owner binding no consent is asked and today's sign-in errors surface (zero requests). store-integration, ai-provider-key 2092/2092, campaign, receipt-ocr, pricebook-ai, coach-transport, retention/re-import/rollback green. phase11: 2 expected FAILs until Wave 4 calls grant/decline/withdraw (scanner counts call sites outside AppStore only) |
+| aggregate after 3 | orchestrator | running | every runner individually, isolated TMPDIR (aggregate would stop at the known phase11 FAIL) |
+| 4A CoachView | Sonnet | running | |
+| 4B entry points | Sonnet | running | |
+| 4C Settings | Sonnet | running | |
 | 5 verification | orchestrator | not started | |
 | 6 review + fixes | Opus, Sonnet | not started | |
 | 7 close | orchestrator | not started | |
