@@ -382,14 +382,27 @@ struct NativeKeychainSecureSettingsStore: NativeSecureSettingsStoring {
         }
     }
 
+    /// The owner-bound AI provider selection's Keychain item (coach own-key
+    /// providers, spec §3.2). Not a secret, but wiped with the keys.
+    static let aiProviderSelectionAccount = "aiProvider"
+
+    /// The accounts `clearAccountValues()` removes: the legacy `providerKey`
+    /// and `geminiKey` fields, every own-key provider's key, the owner-bound
+    /// selection, and the password-recovery state. Literal names, not read
+    /// from `NativeAIProvider`, because several host-test runners compile this
+    /// file without the catalog; `run-ai-provider-key-tests.sh` asserts the
+    /// list agrees with `NativeAIProvider.allCases`.
+    static let clearAccountValueAccounts: [String] = [
+        "providerKey", "geminiKey",
+        "anthropicKey", "openaiKey", "xaiKey", "deepseekKey", "kimiKey", "groqKey", "openrouterKey",
+        aiProviderSelectionAccount, passwordRecoveryStateAccount,
+    ]
+
     /// Account boundaries clear user-supplied provider credentials together
     /// with the auth session. The device-local HMAC binding key is deliberately
     /// retained because it contains no account identifier or recoverable data.
     func clearAccountValues() throws {
-        for key in [
-            "providerKey", "anthropicKey", "groqKey", "geminiKey",
-            Self.passwordRecoveryStateAccount
-        ] {
+        for key in Self.clearAccountValueAccounts {
             try backend.remove(key: key)
             guard try backend.read(key: key) == nil else {
                 throw NativeSecureSettingsStoreError.verificationFailed(key: key)

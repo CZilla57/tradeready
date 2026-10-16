@@ -13,15 +13,19 @@ enum NativeAIProviderKeyKind: String, CaseIterable, Sendable {
     case groq
     case anthropic
 
+    /// The catalog entry this kind shims (`NativeAIProvider`, the single
+    /// source of provider facts).
+    var provider: NativeAIProvider {
+        switch self {
+        case .groq: return .groq
+        case .anthropic: return .anthropic
+        }
+    }
+
     /// The Keychain account under `NativeKeychainSecureSettingsStore`: RN's
     /// `SECURE_FIELDS` names, the accounts migrated keys use, which
     /// `clearAccountValues()` removes and the canonical codec strips.
-    var secureAccount: String {
-        switch self {
-        case .groq: return "groqKey"
-        case .anthropic: return "anthropicKey"
-        }
-    }
+    var secureAccount: String { provider.secureAccount }
 
     var providerName: String {
         switch self {
@@ -34,12 +38,7 @@ enum NativeAIProviderKeyKind: String, CaseIterable, Sendable {
     /// credential prefix in `NativeSensitiveData.secretValuePrefixes`, so the
     /// shared analytics and crash screens recognize any key this policy
     /// accepts (`sk-ant-` is matched by `sk-`).
-    var requiredPrefix: String {
-        switch self {
-        case .groq: return "gsk_"
-        case .anthropic: return "sk-ant-"
-        }
-    }
+    var requiredPrefix: String { provider.acceptedPrefixes[0] }
 
     /// RN hint text, verbatim.
     var hint: String {
@@ -98,6 +97,40 @@ enum NativeAIProviderKeyChange: Equatable, Sendable {
     var clearsEntry: Bool { !isError }
 }
 
+/// `NativeAIProviderKeyChange` for any catalog provider (Wave 3 Settings).
+/// Messages name the provider's display name only and never echo the entry.
+enum NativeAIKeyChange: Equatable, Sendable {
+    case saved(NativeAIProvider)
+    case cleared(NativeAIProvider)
+    case rejected(NativeAIProvider, NativeAIProviderKeyPolicy.Rejection)
+    case failed(NativeAIProvider, removing: Bool)
+
+    var message: String {
+        switch self {
+        case .saved(let provider):
+            return "\(NativeAIProviderKeyPolicy.label(for: provider)) saved."
+        case .cleared(let provider):
+            return "\(NativeAIProviderKeyPolicy.label(for: provider)) removed."
+        case .rejected(let provider, let rejection):
+            return rejection.message(forProvider: provider)
+        case .failed(let provider, let removing):
+            let label = NativeAIProviderKeyPolicy.label(for: provider)
+            return removing
+                ? "The \(label) could not be removed from this device. Try again."
+                : "The \(label) could not be saved securely on this device. Try again."
+        }
+    }
+
+    var isError: Bool {
+        switch self {
+        case .saved, .cleared: return false
+        case .rejected, .failed: return true
+        }
+    }
+
+    var clearsEntry: Bool { !isError }
+}
+
 enum NativeAIProviderKeyPolicy {
     // MARK: RN copy (verbatim)
 
@@ -146,6 +179,26 @@ enum NativeAIProviderKeyPolicy {
                 return "Sign in to change your AI keys."
             }
         }
+
+        /// The message for a catalog provider. Names the provider's display
+        /// name and its accepted prefixes (and any it refuses); never the entry.
+        func message(forProvider provider: NativeAIProvider) -> String {
+            let label = NativeAIProviderKeyPolicy.label(for: provider)
+            switch self {
+            case .wrongPrefix:
+                let accepted = provider.acceptedPrefixes.joined(separator: " or ")
+                let refused = provider.rejectedPrefixes.isEmpty
+                    ? ""
+                    : " (not \(provider.rejectedPrefixes.joined(separator: " or ")), which belong to another provider)"
+                return "That doesn't look like a \(label). \(provider.displayName) keys start with \(accepted)\(refused)."
+            case .invalidCharacters:
+                return "API keys contain only letters, numbers, - and _. Check for extra spaces or characters and try again."
+            case .wrongLength:
+                return "That doesn't look like a complete \(label). Paste the whole key and try again."
+            case .unavailable:
+                return "Sign in to change your AI keys."
+            }
+        }
     }
 
     enum Outcome: Equatable, Sendable {
@@ -170,14 +223,34 @@ enum NativeAIProviderKeyPolicy {
     /// clear (contract §11); anything else is refused. Nothing changes while
     /// `canChange` is false.
     static func outcome(for entry: String, kind: NativeAIProviderKeyKind, canChange: Bool = true) -> Outcome {
+        outcome(for: entry, provider: kind.provider, canChange: canChange)
+    }
+
+    /// `outcome(for:kind:canChange:)` for any catalog provider: the shape
+    /// rules (trim, 20-512, `[A-Za-z0-9_-]`) are shared; the prefix rule is
+    /// the provider's `acceptedPrefixes` minus its `rejectedPrefixes`.
+    static func outcome(for entry: String, provider: NativeAIProvider, canChange: Bool = true) -> Outcome {
         guard canChange else { return .rejected(.unavailable) }
         let key = normalized(entry)
         if key.isEmpty { return .clear }
-        guard key.hasPrefix(kind.requiredPrefix) else { return .rejected(.wrongPrefix) }
-        guard key.unicodeScalars.allSatisfy(allowedCharacters.contains) else { return .rejected(.invalidCharacters) }
-        guard (minimumLength...maximumLength).contains(key.count) else { return .rejected(.wrongLength) }
+        if let rejection = rejection(forKey: key, provider: provider) { return .rejected(rejection) }
         return .store(key)
     }
+
+    /// The first rule a trimmed, non-empty key breaks for `provider`, in the
+    /// order prefix, characters, length; nil when it is well formed.
+    static func rejection(forKey key: String, provider: NativeAIProvider) -> Rejection? {
+        guard provider.acceptedPrefixes.contains(where: key.hasPrefix),
+              !provider.rejectedPrefixes.contains(where: key.hasPrefix)
+        else { return .wrongPrefix }
+        guard key.unicodeScalars.allSatisfy(allowedCharacters.contains) else { return .invalidCharacters }
+        guard (minimumLength...maximumLength).contains(key.count) else { return .wrongLength }
+        return nil
+    }
+
+    /// "OpenAI (ChatGPT) API key": the status title and message subject for a
+    /// catalog provider.
+    static func label(for provider: NativeAIProvider) -> String { "\(provider.displayName) API key" }
 
     /// The explicit Remove action.
     static func clearOutcome(canChange: Bool) -> Outcome {
@@ -203,6 +276,50 @@ enum NativeAIProviderKeyPolicy {
             do { try clear() } catch { return .failed(kind, removing: true) }
             return .cleared(kind)
         }
+    }
+
+    /// `apply(_:kind:save:clear:)` for a catalog provider.
+    static func apply(
+        _ outcome: Outcome,
+        provider: NativeAIProvider,
+        save: (String) throws -> Void,
+        clear: () throws -> Void
+    ) -> NativeAIKeyChange {
+        switch outcome {
+        case .rejected(let rejection):
+            return .rejected(provider, rejection)
+        case .store(let key):
+            do { try save(key) } catch { return .failed(provider, removing: false) }
+            return .saved(provider)
+        case .clear:
+            do { try clear() } catch { return .failed(provider, removing: true) }
+            return .cleared(provider)
+        }
+    }
+
+    // MARK: Provider selection
+
+    /// The selection when none is stored: Anthropic if its key is saved, else
+    /// Groq if its key is saved, else None. This reproduces the precedence
+    /// RN-era migrated keys had (spec §3.2).
+    static func defaultSelection(hasAnthropicKey: Bool, hasGroqKey: Bool) -> NativeAIProvider? {
+        if hasAnthropicKey { return .anthropic }
+        if hasGroqKey { return .groq }
+        return nil
+    }
+
+    /// The stored text of a selection: the provider's raw value, or empty for
+    /// None.
+    static func selectionText(_ selection: NativeAIProvider?) -> String { selection?.rawValue ?? "" }
+
+    /// Parses stored selection text. `.some(nil)` is an explicit None (empty
+    /// text); outer nil is text that names no catalog provider (treated as
+    /// unset by the store).
+    static func parseSelection(_ text: String) -> NativeAIProvider?? {
+        let trimmed = normalized(text)
+        if trimmed.isEmpty { return .some(nil) }
+        guard let provider = NativeAIProvider(rawValue: trimmed) else { return nil }
+        return .some(provider)
     }
 
     // MARK: Reading and display

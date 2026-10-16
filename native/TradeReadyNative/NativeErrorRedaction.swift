@@ -14,7 +14,8 @@ import Foundation
 /// these members instead of keeping its own copies.
 enum NativeSensitiveData {
     /// Value prefixes of the credential classes in §10.1: Anthropic/OpenAI-style
-    /// (`sk-`), Stripe secret/restricted/publishable/webhook, Groq, RevenueCat
+    /// (`sk-`), Stripe secret/restricted/publishable/webhook, Groq, xAI (`xai-`,
+    /// coach own-key providers), RevenueCat
     /// (Apple/Google/Amazon/Stripe/web), PostHog, Supabase, Google API keys,
     /// JWTs (Supabase access tokens), GitHub tokens, and Square access tokens
     /// (`EAAA`) and legacy access tokens and application secrets (`sq0atp-`,
@@ -23,7 +24,7 @@ enum NativeSensitiveData {
     /// fix round 2); these screens recognise it too (fix round 1, I1).
     static let secretValuePrefixes: [String] = [
         "sk-", "sk_live_", "sk_test_", "rk_live_", "rk_test_", "pk_live_", "pk_test_", "whsec_",
-        "gsk_", "appl_", "goog_", "amzn_", "strp_", "rcb_", "phc_", "phx_",
+        "gsk_", "xai-", "appl_", "goog_", "amzn_", "strp_", "rcb_", "phc_", "phx_",
         "sb_secret_", "sb_publishable_", "AIza", "eyJ", "ghp_", "gho_", "github_pat_",
         "EAAA", "sq0atp-", "sq0atb-", "sq0csp-", "sq0csb-",
         // Phase 23: TradeReady API keys (`trk_` + 107 characters).

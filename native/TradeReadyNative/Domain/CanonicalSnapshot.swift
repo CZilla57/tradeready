@@ -191,7 +191,11 @@ public extension Canonical {
     enum SnapshotCodec {
         /// These values belong in Keychain/SecureStore and must never be
         /// serialized into the plain snapshot or synchronized as settings.
-        public static let secureSettingsKeys: Set<String> = ["providerKey", "anthropicKey", "groqKey"]
+        public static let secureSettingsKeys: Set<String> = [
+            "providerKey", "anthropicKey", "groqKey",
+            // Own-key providers (spec §3.2): Keychain only, never synced.
+            "openaiKey", "xaiKey", "deepseekKey", "kimiKey", "openrouterKey",
+        ]
 
         public static func decode(_ data: Data) throws -> Snapshot {
             try JSONDecoder().decode(Snapshot.self, from: data)

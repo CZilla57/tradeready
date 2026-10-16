@@ -180,6 +180,10 @@ let squareAppSecret = "sq0" + "csp-Q2lnbmF0dXJlX2V4YW1wbGU"
 let poison: [(label: String, text: String, leak: String)] = [
     ("stripe secret", "key sk_live_51Habc123DEF456", "sk_live_51Habc123DEF456"),
     ("openai key", "sk-proj-abcdef1234567890", "sk-proj-abcdef1234567890"),
+    // Own-key providers (coach spec §3.3): xAI keys are the one prefix the
+    // shared screens did not already recognize.
+    ("xai key", "Grok said xai-Qm7Rt2Wz9Lk4Vb6Xc1Nd8Hf3Js5Pg0 is invalid", "xai-Qm7Rt2Wz9Lk4Vb6Xc1Nd8Hf3Js5Pg0"),
+    ("openrouter key", "sk-or-v1-3b9f1c7e5a2d48b60c1e3f5a7d9b2c4e rejected", "sk-or-v1-3b9f1c7e5a2d48b60c1e3f5a7d9b2c4e"),
     ("github token", "ghp_abcdefghijklmnop123456", "ghp_abcdefghijklmnop123456"),
     // 11.13 fix round 1 (I1): Square access tokens and application secrets,
     // the values RN `scrubLegacySquareToken` purges from settings.

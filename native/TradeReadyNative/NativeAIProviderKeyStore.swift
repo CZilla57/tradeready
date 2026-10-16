@@ -54,13 +54,100 @@ extension NativeKeychainSecureSettingsStore {
     /// but they are credentials, so the switch/recovery-exit boundary wipe
     /// removes them too (sign-out and deletion already do, through
     /// `clearAccountValues`).
-    static let accountBoundaryAIKeyAccounts = NativeAIProviderKeyKind.allCases.map(\.secureAccount)
-        + ["providerKey", "geminiKey"]
+    ///
+    /// Own-key providers (spec §3.2): every catalog provider's account plus
+    /// the owner-bound selection (`aiProviderSelectionAccount`, defined in LegacyMigrationCoordinator.swift
+    /// beside `clearAccountValueAccounts`) join the set.
+    static let accountBoundaryAIKeyAccounts = NativeAIProvider.allCases.map(\.secureAccount)
+        + [aiProviderSelectionAccount, "providerKey", "geminiKey"]
 
     /// A verified remove of one of `accountBoundaryAIKeyAccounts`.
     func clearAccountBoundaryAIKey(account: String) throws {
         try backend.remove(key: account)
         guard try backend.read(key: account) == nil else {
+            throw NativeSecureSettingsStoreError.verificationFailed(key: account)
+        }
+    }
+
+    // MARK: Own-key providers (spec §3.2): per-provider keys and the selection
+
+    /// The key saved by `ownerBinding` for `provider`, trimmed; nil when
+    /// absent, empty, unreadable, untagged or another owner's.
+    func readAIKey(provider: NativeAIProvider, ownerBinding: String?) -> String? {
+        NativeAIProviderKeyOwnerTag.open(try? backend.read(key: provider.secureAccount), binding: ownerBinding)
+    }
+
+    /// `aiProviderKeyState` for any catalog provider.
+    func aiKeyState(provider: NativeAIProvider, ownerBinding: String?) -> NativeAIProviderKeyPolicy.SavedState {
+        do {
+            let data = try backend.read(key: provider.secureAccount)
+            return NativeAIProviderKeyOwnerTag.open(data, binding: ownerBinding) == nil ? .notSet : .saved
+        } catch {
+            return .unreadable
+        }
+    }
+
+    /// A verified upsert of `key` sealed with its owner's tag, under the
+    /// provider's own account (other providers' keys are untouched).
+    func saveAIKey(_ key: String, provider: NativeAIProvider, ownerBinding: String) throws {
+        try verifiedUpsert(try NativeAIProviderKeyOwnerTag.seal(key, binding: ownerBinding), account: provider.secureAccount)
+    }
+
+    /// A verified remove of only this provider's key.
+    func clearAIKey(provider: NativeAIProvider) throws {
+        try clearAccountBoundaryAIKey(account: provider.secureAccount)
+    }
+
+    /// "Remove all": a verified remove of every provider's key and the
+    /// selection. Every account is attempted even when one fails; the first
+    /// failure is rethrown.
+    func clearAllAIProviderKeys() throws {
+        var firstFailure: Error?
+        for account in NativeAIProvider.allCases.map(\.secureAccount) + [Self.aiProviderSelectionAccount] {
+            do { try clearAccountBoundaryAIKey(account: account) } catch { firstFailure = firstFailure ?? error }
+        }
+        if let firstFailure { throw firstFailure }
+    }
+
+    /// The selection as `ownerBinding` stored it: `.some(.some(p))` a provider,
+    /// `.some(nil)` an explicit None, outer nil when nothing readable is stored
+    /// (no item, a read error, untagged, another owner's, or text naming no
+    /// catalog provider).
+    func storedAIProviderSelection(ownerBinding: String?) -> NativeAIProvider?? {
+        guard let text = NativeAIProviderKeyOwnerTag.openValue(
+            try? backend.read(key: Self.aiProviderSelectionAccount), binding: ownerBinding
+        ) else { return nil }
+        return NativeAIProviderKeyPolicy.parseSelection(text)
+    }
+
+    /// The effective selection for `ownerBinding`: the stored one (nil = None)
+    /// or, when unset, the default from the saved keys (Anthropic, else Groq,
+    /// else None).
+    func readAIProviderSelection(ownerBinding: String?) -> NativeAIProvider? {
+        if let stored = storedAIProviderSelection(ownerBinding: ownerBinding) { return stored }
+        return NativeAIProviderKeyPolicy.defaultSelection(
+            hasAnthropicKey: readAIKey(provider: .anthropic, ownerBinding: ownerBinding) != nil,
+            hasGroqKey: readAIKey(provider: .groq, ownerBinding: ownerBinding) != nil
+        )
+    }
+
+    /// A verified upsert of the selection (nil = an explicit None) sealed with
+    /// its owner's tag. Keys are untouched.
+    func saveAIProviderSelection(_ selection: NativeAIProvider?, ownerBinding: String) throws {
+        try verifiedUpsert(
+            try NativeAIProviderKeyOwnerTag.seal(NativeAIProviderKeyPolicy.selectionText(selection), binding: ownerBinding),
+            account: Self.aiProviderSelectionAccount
+        )
+    }
+
+    /// A verified remove of the selection, so the default applies again.
+    func clearAIProviderSelection() throws {
+        try clearAccountBoundaryAIKey(account: Self.aiProviderSelectionAccount)
+    }
+
+    private func verifiedUpsert(_ data: Data, account: String) throws {
+        try backend.upsert(data, key: account)
+        guard try backend.read(key: account) == data else {
             throw NativeSecureSettingsStoreError.verificationFailed(key: account)
         }
     }

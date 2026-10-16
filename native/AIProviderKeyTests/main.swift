@@ -38,17 +38,43 @@ func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ label: String) {
 let anthropicKey = "sk-ant-api03-Zq7XwT9bLm2Nc4Vd8Rf6Hs1Jk3Pp5Yt0Ue2Wa4Qg6Ic8Ox-Tn1Mv3Br5_AAQ"
 let groqKey = "gsk_R4nD0mGr0qK3yF1xtur3N0tR3aL9bQ2wE5tY7uI1oP3aS6dF8"
 
+// One realistic sample per own-key provider (spec §3.3 / §9.2; not real
+// credentials). The `sk-` family shares a prefix, so each differs in shape.
+let openaiKey = "sk-proj-Hn5Tq8Zr2Lw6Vb9Xc3Kd7Mf1Ys4Pg0Ja5Ne8Ru2Ti6Ow9Qa3Sz7Ld1Cx4Vb8Nm2Kp6Hj0Fg"
+let xaiKey = "xai-Qm7Rt2Wz9Lk4Vb6Xc1Nd8Hf3Js5Pg0Ya7Ue2Oi4Tw6Ra9Se1Dz3Cx5Vn8Bm0Kl2Jh4Gf6Dq"
+let deepseekKey = "sk-9f3a7c1e5b2d4086a1c3e5f7092b4d6e"
+let kimiKey = "sk-Lx4Qw8Er2Ty6Ui0Op3As7Df1Gh5Jk9Zc2Vb6Nm4Qa8Ws3Ed7Rf1Tg5"
+let openrouterKey = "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"
+
+/// Every provider's sample key, in catalog order.
+let sampleKeys: [(provider: NativeAIProvider, key: String)] = [
+    (.anthropic, anthropicKey), (.openai, openaiKey), (.xai, xaiKey), (.deepseek, deepseekKey),
+    (.kimi, kimiKey), (.groq, groqKey), (.openrouter, openrouterKey),
+]
+
 /// True when any distinctive part of `key` appears in `text`: the whole key,
 /// its last 12 characters, or the first 12 characters after its prefix.
 func leaks(_ key: String, in text: String) -> Bool {
-    let prefix = key.hasPrefix("sk-ant-") ? "sk-ant-" : "gsk_"
+    let prefixes = NativeAIProvider.allCases.flatMap(\.acceptedPrefixes).sorted { $0.count > $1.count }
+    let prefix = prefixes.first(where: key.hasPrefix) ?? ""
     let body = String(key.dropFirst(prefix.count))
     return text.contains(key) || text.contains(String(key.suffix(12))) || text.contains(String(body.prefix(12)))
 }
 
 func expectNoLeak(_ text: String, _ label: String) {
-    expect(!leaks(anthropicKey, in: text), "\(label): no Anthropic key text")
-    expect(!leaks(groqKey, in: text), "\(label): no Groq key text")
+    for (provider, key) in sampleKeys {
+        expect(!leaks(key, in: text), "\(label): no \(provider.displayName) key text")
+    }
+}
+
+/// Seeds the other five providers' keys into `backend` as `binding`'s own
+/// (AppStore's Settings wiring still covers Anthropic and Groq only), so the
+/// storage and leak proofs hold with all seven keys present in the Keychain.
+func seedOtherProviderKeys(into backend: MemorySecureBackend, binding: String) {
+    let store = NativeKeychainSecureSettingsStore(backend: backend)
+    for (provider, key) in sampleKeys where provider != .anthropic && provider != .groq {
+        do { try store.saveAIKey(key, provider: provider, ownerBinding: binding) } catch { expect(false, "seed \(provider.rawValue): \(error)") }
+    }
 }
 
 func canonicalJSON(_ object: Any) -> String {
@@ -492,6 +518,405 @@ func testOwnerWipe() {
         expect(backend.values["groqKey"] == nil, "\(scope) wipe removes the entered Groq key")
         expect(backend.values["providerKey"] == nil, "\(scope) wipe removes the migrated providerKey too")
         expectNoLeak(backend.allText, "backing store after \(scope) wipe")
+    }
+}
+
+
+// MARK: - 2b. Own-key providers (spec §3.2, §3.3, §9.2)
+
+/// Per-provider accept/reject. The shape rules are shared; the prefix rule is
+/// the catalog's `acceptedPrefixes` minus `rejectedPrefixes`.
+func testProviderValidation() {
+    typealias P = NativeAIProviderKeyPolicy
+    for (provider, key) in sampleKeys {
+        expectEqual(P.outcome(for: key, provider: provider), .store(key), "\(provider.displayName): its sample key is stored")
+        expectEqual(P.outcome(for: "  \(key)\n", provider: provider), .store(key), "\(provider.displayName): a pasted key is stored trimmed")
+        expectEqual(P.outcome(for: "  \n", provider: provider), .clear, "\(provider.displayName): a blank entry is a clear")
+        expectEqual(P.outcome(for: key, provider: provider, canChange: false), .rejected(.unavailable), "\(provider.displayName): blocked change")
+        expectEqual(P.outcome(for: key + ".tail", provider: provider), .rejected(.invalidCharacters), "\(provider.displayName): '.' is rejected")
+        expectEqual(P.outcome(for: key + " x", provider: provider), .rejected(.invalidCharacters), "\(provider.displayName): an inner space is rejected")
+        let bare = provider.acceptedPrefixes[0]
+        expectEqual(P.outcome(for: bare, provider: provider), .rejected(.wrongLength), "\(provider.displayName): a bare prefix is too short")
+        expectEqual(P.outcome(for: bare + String(repeating: "a", count: P.maximumLength), provider: provider), .rejected(.wrongLength),
+                    "\(provider.displayName): an oversize key is rejected")
+        let minimum = bare + String(repeating: "a", count: P.minimumLength - bare.count)
+        expectEqual(P.outcome(for: minimum, provider: provider), .store(minimum), "\(provider.displayName): exactly 20 characters is accepted")
+        expectEqual(P.outcome(for: String(minimum.dropLast()), provider: provider), .rejected(.wrongLength), "\(provider.displayName): 19 characters is rejected")
+        expectEqual(P.outcome(for: "zz-" + String(repeating: "a", count: 40), provider: provider), .rejected(.wrongPrefix),
+                    "\(provider.displayName): an unprefixed value is rejected")
+        // The sample key's shape is also what the shared redaction screens
+        // recognize (that is why the prefix rule exists).
+        expect(NativeSensitiveData.secretValuePrefixes.contains(where: key.hasPrefix), "\(provider.displayName): its key prefix is a redaction prefix")
+    }
+    // Each provider rejects the others' distinct prefixes.
+    expectEqual(P.outcome(for: groqKey, provider: .anthropic), .rejected(.wrongPrefix), "Anthropic rejects a Groq key")
+    expectEqual(P.outcome(for: xaiKey, provider: .groq), .rejected(.wrongPrefix), "Groq rejects an xAI key")
+    expectEqual(P.outcome(for: openaiKey, provider: .xai), .rejected(.wrongPrefix), "xAI rejects an sk- key")
+    expectEqual(P.outcome(for: xaiKey, provider: .openai), .rejected(.wrongPrefix), "OpenAI rejects an xAI key")
+    expectEqual(P.outcome(for: openaiKey, provider: .openrouter), .rejected(.wrongPrefix), "OpenRouter rejects a plain sk- key")
+    expectEqual(P.outcome(for: openaiKey, provider: .anthropic), .rejected(.wrongPrefix), "Anthropic rejects an OpenAI key")
+    // OpenAI takes sk- but not Anthropic's or OpenRouter's (both begin sk-).
+    expectEqual(P.outcome(for: anthropicKey, provider: .openai), .rejected(.wrongPrefix), "OpenAI rejects an sk-ant- key")
+    expectEqual(P.outcome(for: openrouterKey, provider: .openai), .rejected(.wrongPrefix), "OpenAI rejects an sk-or- key")
+    expectEqual(P.outcome(for: "sk-ant-api03-Zq7XwT9bLm2Nc4Vd8Rf6Hs1", provider: .openai), .rejected(.wrongPrefix), "OpenAI rejects sk-ant- before checking length")
+    expectEqual(P.outcome(for: "sk-or-abcdefghijklmnopqrstu", provider: .openai), .rejected(.wrongPrefix), "OpenAI rejects a bare sk-or- key")
+    expectEqual(P.outcome(for: "sk-proj-abcdefghijklmnopqrstu", provider: .openai), .store("sk-proj-abcdefghijklmnopqrstu"), "OpenAI accepts sk-proj-")
+    expectEqual(P.outcome(for: "sk-abcdefghijklmnopqrstuvwx", provider: .openai), .store("sk-abcdefghijklmnopqrstuvwx"), "OpenAI accepts plain sk-")
+    // `sk-` is shared (spec §3.3): DeepSeek and Moonshot cannot tell each
+    // other's keys apart and do not try.
+    expectEqual(P.outcome(for: kimiKey, provider: .deepseek), .store(kimiKey), "DeepSeek accepts an sk- key")
+    expectEqual(P.outcome(for: deepseekKey, provider: .kimi), .store(deepseekKey), "Moonshot accepts an sk- key")
+    // OpenRouter's key is not an OpenAI-style key, and vice versa.
+    expectEqual(P.outcome(for: openrouterKey, provider: .openrouter), .store(openrouterKey), "OpenRouter accepts sk-or-")
+
+    // The old Kind API is a shim over the same rules.
+    for kind in NativeAIProviderKeyKind.allCases {
+        for key in sampleKeys.map(\.key) + ["", "sk-ant-abc"] {
+            expectEqual(P.outcome(for: key, kind: kind), P.outcome(for: key, provider: kind.provider), "\(kind): Kind outcome = provider outcome")
+        }
+        expectEqual(kind.secureAccount, kind.provider.secureAccount, "\(kind): Kind account = catalog account")
+        expectEqual(kind.requiredPrefix, kind.provider.acceptedPrefixes[0], "\(kind): Kind prefix = catalog prefix")
+    }
+
+    // Messages name the provider's display name and never echo the entry.
+    var all = ""
+    let entries = sampleKeys.map(\.key) + ["sk-ant-api03-abc def-\(anthropicKey.suffix(20))", anthropicKey + ".tail", "sk-ant-x"]
+    for provider in NativeAIProvider.allCases {
+        for entry in entries {
+            if case .rejected(let rejection) = P.outcome(for: entry, provider: provider) {
+                let message = rejection.message(forProvider: provider)
+                if rejection != .invalidCharacters {
+                    expect(message.contains(provider.displayName), "\(provider.displayName) \(rejection): the message names the provider")
+                }
+                all += message + "\n"
+            }
+        }
+        for change in [NativeAIKeyChange.saved(provider), .cleared(provider), .failed(provider, removing: false), .failed(provider, removing: true)] {
+            expect(change.message.contains(provider.displayName), "\(provider.displayName): result messages name the provider")
+            all += change.message + "\n"
+        }
+    }
+    expectNoLeak(all, "per-provider validation and result messages")
+    expect(NativeAIProviderKeyPolicy.Rejection.wrongPrefix.message(forProvider: .openai).contains("sk-ant-"),
+           "the OpenAI prefix message says which prefixes it refuses")
+    expectEqual(NativeAIProviderKeyPolicy.Rejection.wrongPrefix.message(forProvider: .xai),
+                "That doesn't look like a xAI (Grok) API key. xAI (Grok) keys start with xai-.", "xAI wrong-prefix copy")
+    expectEqual(NativeAIKeyChange.saved(.deepseek).message, "DeepSeek API key saved.", "saved copy (provider)")
+
+    // apply(...) over the provider API.
+    expectEqual(P.apply(.store(xaiKey), provider: .xai, save: { _ in }, clear: {}), .saved(.xai), "apply: save")
+    expectEqual(P.apply(.clear, provider: .xai, save: { _ in }, clear: {}), .cleared(.xai), "apply: clear")
+    expectEqual(P.apply(.store(xaiKey), provider: .xai, save: { _ in throw ApplyError() }, clear: {}), .failed(.xai, removing: false), "apply: save failure")
+    expectEqual(P.apply(.clear, provider: .kimi, save: { _ in }, clear: { throw ApplyError() }), .failed(.kimi, removing: true), "apply: clear failure")
+    expectEqual(P.apply(.rejected(.wrongPrefix), provider: .kimi, save: { _ in }, clear: {}), .rejected(.kimi, .wrongPrefix), "apply: rejection")
+}
+
+/// Per-provider save/read/clear, owner binding, state, and isolation.
+func testPerProviderKeyStore() {
+    let backend = MemorySecureBackend()
+    let store = NativeKeychainSecureSettingsStore(backend: backend)
+    let owner = "bind-providers"
+    for (provider, key) in sampleKeys {
+        expectEqual(store.readAIKey(provider: provider, ownerBinding: owner), nil, "\(provider.rawValue): empty store reads nil")
+        expectEqual(store.aiKeyState(provider: provider, ownerBinding: owner), .notSet, "\(provider.rawValue): empty state is Not set")
+        do { try store.saveAIKey(key, provider: provider, ownerBinding: owner) } catch { expect(false, "save \(provider.rawValue): \(error)") }
+        expectEqual(backend.values[provider.secureAccount], sealedItem(key, binding: owner), "\(provider.rawValue): one sealed upsert under \(provider.secureAccount)")
+        expectEqual(store.readAIKey(provider: provider, ownerBinding: owner), key, "\(provider.rawValue): reads back for its owner")
+        expectEqual(store.aiKeyState(provider: provider, ownerBinding: owner), .saved, "\(provider.rawValue): state is Saved")
+        expectEqual(store.readAIKey(provider: provider, ownerBinding: "bind-other"), nil, "\(provider.rawValue): another owner reads nil")
+        expectEqual(store.aiKeyState(provider: provider, ownerBinding: "bind-other"), .notSet, "\(provider.rawValue): another owner's state is Not set")
+        expectEqual(store.readAIKey(provider: provider, ownerBinding: nil), nil, "\(provider.rawValue): no owner reads nil")
+    }
+    expectEqual(Set(backend.values.keys), Set(NativeAIProvider.allCases.map(\.secureAccount)), "seven keys occupy seven distinct accounts")
+    // The old Kind API reads the same items.
+    expectEqual(store.readAIProviderKey(.anthropic, ownerBinding: owner), anthropicKey, "Kind API reads the catalog's Anthropic item")
+    expectEqual(store.readAIProviderKey(.groq, ownerBinding: owner), groqKey, "Kind API reads the catalog's Groq item")
+
+    // Clear removes only the named provider's key.
+    do { try store.clearAIKey(provider: .xai) } catch { expect(false, "clear xai: \(error)") }
+    expect(backend.values["xaiKey"] == nil, "clear removes xaiKey")
+    for (provider, key) in sampleKeys where provider != .xai {
+        expectEqual(store.readAIKey(provider: provider, ownerBinding: owner), key, "clearing xAI leaves \(provider.rawValue) intact")
+    }
+    do { try store.clearAIKey(provider: .xai) } catch { expect(false, "clearing an absent key is a no-op: \(error)") }
+
+    // A read error is .unreadable, never Not set; a failed upsert throws.
+    backend.failRead = true
+    expectEqual(store.aiKeyState(provider: .openai, ownerBinding: owner), .unreadable, "a read error is unreadable")
+    expectEqual(store.readAIKey(provider: .openai, ownerBinding: owner), nil, "…and reads as absent")
+    backend.failRead = false
+    let flaky = MemorySecureBackend()
+    flaky.corruptReads = true
+    var threw = false
+    do { try NativeKeychainSecureSettingsStore(backend: flaky).saveAIKey(openaiKey, provider: .openai, ownerBinding: owner) } catch { threw = true }
+    expect(threw, "an unverified provider write throws")
+}
+
+/// Selection default, switching, None, owner binding.
+func testProviderSelection() {
+    typealias P = NativeAIProviderKeyPolicy
+    expectEqual(P.defaultSelection(hasAnthropicKey: true, hasGroqKey: true), .anthropic, "default: both keys -> Anthropic")
+    expectEqual(P.defaultSelection(hasAnthropicKey: true, hasGroqKey: false), .anthropic, "default: Anthropic only -> Anthropic")
+    expectEqual(P.defaultSelection(hasAnthropicKey: false, hasGroqKey: true), .groq, "default: Groq only -> Groq")
+    expectEqual(P.defaultSelection(hasAnthropicKey: false, hasGroqKey: false), nil, "default: no key -> None")
+    expectEqual(NativeKeychainSecureSettingsStore.aiProviderSelectionAccount, "aiProvider", "the selection account is aiProvider")
+
+    let owner = "bind-selection"
+    // RN-era migrated keys are untagged; the default needs the owner's keys.
+    do {
+        let backend = MemorySecureBackend()
+        let store = NativeKeychainSecureSettingsStore(backend: backend)
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), nil, "no keys, nothing stored -> None")
+        backend.values["anthropicKey"] = Data(anthropicKey.utf8)
+        backend.values["groqKey"] = Data(groqKey.utf8)
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), nil, "untagged RN-era keys are absent for the owner, so None")
+        do { try store.saveAIKey(groqKey, provider: .groq, ownerBinding: owner) } catch { expect(false, "save groq: \(error)") }
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), .groq, "Groq key only -> Groq")
+        do { try store.saveAIKey(anthropicKey, provider: .anthropic, ownerBinding: owner) } catch { expect(false, "save anthropic: \(error)") }
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), .anthropic, "both keys -> Anthropic")
+        expect(backend.values["aiProvider"] == nil, "reading the default writes nothing")
+        // A key for a provider that is neither default does not select it.
+        do { try store.saveAIKey(openaiKey, provider: .openai, ownerBinding: owner) } catch { expect(false, "save openai: \(error)") }
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), .anthropic, "an OpenAI key alone-added does not change the default")
+
+        // Switching the selection keeps every saved key.
+        for target in NativeAIProvider.allCases {
+            do { try store.saveAIProviderSelection(target, ownerBinding: owner) } catch { expect(false, "select \(target): \(error)") }
+            expectEqual(store.readAIProviderSelection(ownerBinding: owner), target, "selecting \(target.rawValue) reads back")
+            expectEqual(backend.values["aiProvider"], sealedItem(target.rawValue, binding: owner), "\(target.rawValue): one sealed upsert under aiProvider")
+            expectEqual(store.readAIKey(provider: .anthropic, ownerBinding: owner), anthropicKey, "switching to \(target.rawValue) keeps the Anthropic key")
+            expectEqual(store.readAIKey(provider: .groq, ownerBinding: owner), groqKey, "switching to \(target.rawValue) keeps the Groq key")
+            expectEqual(store.readAIKey(provider: .openai, ownerBinding: owner), openaiKey, "switching to \(target.rawValue) keeps the OpenAI key")
+        }
+        // An explicit None is remembered and beats the default.
+        do { try store.saveAIProviderSelection(nil, ownerBinding: owner) } catch { expect(false, "select None: \(error)") }
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), nil, "an explicit None beats the key default")
+        expectEqual(store.storedAIProviderSelection(ownerBinding: owner), .some(nil), "…and is distinguishable from unset")
+        // Clearing the selection restores the default.
+        do { try store.clearAIProviderSelection() } catch { expect(false, "clear selection: \(error)") }
+        expectEqual(store.storedAIProviderSelection(ownerBinding: owner), nil, "a cleared selection is unset")
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), .anthropic, "…and the default applies again")
+        // Text naming no catalog provider reads as unset.
+        backend.values["aiProvider"] = sealedItem("gemini", binding: owner)
+        expectEqual(store.storedAIProviderSelection(ownerBinding: owner), nil, "an unknown provider name reads as unset")
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), .anthropic, "…so the default applies")
+        // Clearing a key does not touch the stored selection.
+        do { try store.saveAIProviderSelection(.openai, ownerBinding: owner) } catch { expect(false, "select openai: \(error)") }
+        do { try store.clearAIKey(provider: .openai) } catch { expect(false, "clear openai: \(error)") }
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), .openai, "removing a key leaves the selection (the UI shows it unset)")
+    }
+
+    // Owner binding: a selection written by another owner reads as unset.
+    do {
+        let backend = MemorySecureBackend()
+        let store = NativeKeychainSecureSettingsStore(backend: backend)
+        do {
+            try store.saveAIKey(anthropicKey, provider: .anthropic, ownerBinding: "bind-b")
+            try store.saveAIProviderSelection(.xai, ownerBinding: "bind-a")
+        } catch { expect(false, "seed owners: \(error)") }
+        expectEqual(store.readAIProviderSelection(ownerBinding: "bind-a"), .xai, "the writer reads its own selection")
+        expectEqual(store.storedAIProviderSelection(ownerBinding: "bind-b"), nil, "another owner's selection reads as unset")
+        expectEqual(store.readAIProviderSelection(ownerBinding: "bind-b"), .anthropic, "…so owner B gets B's default, not A's xAI")
+        expectEqual(store.readAIProviderSelection(ownerBinding: nil), nil, "no owner reads None")
+        expectEqual(store.readAIProviderSelection(ownerBinding: ""), nil, "an empty owner reads None")
+        // An explicit None by A is not inherited either.
+        do { try store.saveAIProviderSelection(nil, ownerBinding: "bind-a") } catch { expect(false, "A selects None: \(error)") }
+        expectEqual(store.readAIProviderSelection(ownerBinding: "bind-b"), .anthropic, "A's explicit None is not inherited")
+        // Untagged / hand-written selection items are inert.
+        backend.values["aiProvider"] = Data("xai".utf8)
+        expectEqual(store.storedAIProviderSelection(ownerBinding: "bind-a"), nil, "an untagged selection reads as unset")
+        let text = String(decoding: sealedItem("xai", binding: "bind-a") ?? Data(), as: UTF8.self)
+        expect(text.contains(NativeAIProviderKeyOwnerTag.make(binding: "bind-a")) && !text.contains("bind-a\""), "the selection item carries the tag, never the binding")
+    }
+
+    // A read error is not a selection; a failed write throws.
+    do {
+        let backend = MemorySecureBackend()
+        let store = NativeKeychainSecureSettingsStore(backend: backend)
+        do { try store.saveAIProviderSelection(.kimi, ownerBinding: owner) } catch { expect(false, "select kimi: \(error)") }
+        backend.failRead = true
+        expectEqual(store.readAIProviderSelection(ownerBinding: owner), nil, "a read error reads as None")
+        backend.failRead = false
+        backend.failUpsert = true
+        var threw = false
+        do { try store.saveAIProviderSelection(.groq, ownerBinding: owner) } catch { threw = true }
+        expect(threw, "a failed selection write throws")
+        backend.failUpsert = false
+        backend.corruptReads = true
+        threw = false
+        do { try store.saveAIProviderSelection(.groq, ownerBinding: owner) } catch { threw = true }
+        expect(threw, "an unverified selection write throws")
+    }
+}
+
+/// "Remove all" clears every provider account plus the selection.
+func testRemoveAll() {
+    let owner = "bind-remove-all"
+    let backend = MemorySecureBackend()
+    let store = NativeKeychainSecureSettingsStore(backend: backend)
+    do {
+        for (provider, key) in sampleKeys { try store.saveAIKey(key, provider: provider, ownerBinding: owner) }
+        try store.saveAIProviderSelection(.deepseek, ownerBinding: owner)
+        backend.values["providerKey"] = Data("legacy-provider-value".utf8)
+        backend.values["auxiliary-account-binding-key.v1"] = Data("device-binding".utf8)
+        try store.clearAllAIProviderKeys()
+    } catch { expect(false, "remove all threw \(error)") }
+    for provider in NativeAIProvider.allCases { expect(backend.values[provider.secureAccount] == nil, "Remove all clears \(provider.secureAccount)") }
+    expect(backend.values["aiProvider"] == nil, "Remove all clears the selection")
+    expectEqual(store.readAIProviderSelection(ownerBinding: owner), nil, "after Remove all the selection is None")
+    expect(backend.values["providerKey"] != nil && backend.values["auxiliary-account-binding-key.v1"] != nil,
+           "Remove all touches only provider accounts and the selection")
+    expectNoLeak(backend.allText, "backing store after Remove all")
+
+    // Every account is attempted even when one fails; the failure is reported.
+    do {
+        for (provider, key) in sampleKeys { try store.saveAIKey(key, provider: provider, ownerBinding: owner) }
+        try store.saveAIProviderSelection(.kimi, ownerBinding: owner)
+    } catch { expect(false, "reseed threw \(error)") }
+    backend.failRemoveKeys = ["openaiKey"]
+    var threw = false
+    do { try store.clearAllAIProviderKeys() } catch { threw = true }
+    expect(threw, "Remove all reports a failed remove")
+    expect(backend.values["openaiKey"] != nil, "…the failing account stays")
+    expect(backend.values["aiProvider"] == nil && backend.values["xaiKey"] == nil && backend.values["openrouterKey"] == nil,
+           "…while every other account was still cleared")
+}
+
+/// §3.2: the wipe/strip lists and `NativeAIProvider.allCases` agree.
+func testWipeListAgreement() {
+    let providerAccounts = NativeAIProvider.allCases.map(\.secureAccount)
+    expectEqual(providerAccounts.count, 7, "seven providers")
+    expectEqual(Set(providerAccounts).count, 7, "seven distinct accounts")
+    let selection = NativeKeychainSecureSettingsStore.aiProviderSelectionAccount
+    let clearList = NativeKeychainSecureSettingsStore.clearAccountValueAccounts
+    let boundary = NativeKeychainSecureSettingsStore.accountBoundaryAIKeyAccounts
+    for account in providerAccounts + [selection, "geminiKey", "providerKey"] {
+        expect(clearList.contains(account), "clearAccountValues removes \(account)")
+        expect(boundary.contains(account), "the owner-tag boundary wipe set removes \(account)")
+    }
+    expect(clearList.contains(NativeKeychainSecureSettingsStore.passwordRecoveryStateAccount), "clearAccountValues still removes the recovery state")
+    expectEqual(Set(boundary), Set(providerAccounts + [selection, "providerKey", "geminiKey"]), "the boundary wipe set is exactly providers + selection + legacy")
+    expectEqual(clearList.count, Set(clearList).count, "clearAccountValues lists no account twice")
+    for account in providerAccounts {
+        expect(Canonical.SnapshotCodec.secureSettingsKeys.contains(account), "\(account) is stripped from synced settings (secureSettingsKeys)")
+    }
+
+    // The list is what the method actually removes, for both scopes, and the
+    // boundary set clears the same provider accounts one by one.
+    for scope in ["live", "all", "boundary"] {
+        let backend = MemorySecureBackend()
+        let store = NativeKeychainSecureSettingsStore(backend: backend)
+        do {
+            for (provider, key) in sampleKeys { try store.saveAIKey(key, provider: provider, ownerBinding: "bind-wipe-list") }
+            try store.saveAIProviderSelection(.openrouter, ownerBinding: "bind-wipe-list")
+            backend.values["providerKey"] = Data("legacy-provider-value".utf8)
+            backend.values["geminiKey"] = Data("legacy-gemini-value".utf8)
+            switch scope {
+            case "live": try store.clearAccountValues()
+            case "all": try store.clearAllValues()
+            default: for account in boundary { try store.clearAccountBoundaryAIKey(account: account) }
+            }
+        } catch { expect(false, "\(scope) wipe threw \(error)") }
+        for account in providerAccounts + [selection, "providerKey", "geminiKey"] {
+            expect(backend.values[account] == nil, "\(scope) wipe removes \(account)")
+        }
+        expectEqual(store.readAIProviderSelection(ownerBinding: "bind-wipe-list"), nil, "\(scope) wipe: the selection reads None")
+        expectNoLeak(backend.allText, "backing store after \(scope) wipe")
+    }
+}
+
+/// Every real boundary (sign-out, account switch, recovery exit, deletion
+/// scrub) clears all seven accounts and `aiProvider`.
+@MainActor
+func seedEveryProviderAccount(_ backend: MemorySecureBackend, binding: String) {
+    let store = NativeKeychainSecureSettingsStore(backend: backend)
+    do {
+        for (provider, key) in sampleKeys { try store.saveAIKey(key, provider: provider, ownerBinding: binding) }
+        try store.saveAIProviderSelection(.openai, ownerBinding: binding)
+        backend.values["geminiKey"] = Data("legacy-gemini-value".utf8)
+    } catch { expect(false, "seed every account: \(error)") }
+}
+
+@MainActor
+func expectEveryProviderAccountGone(_ backend: MemorySecureBackend, _ label: String) {
+    for account in NativeAIProvider.allCases.map(\.secureAccount) + ["aiProvider", "geminiKey", "providerKey"] {
+        expect(backend.values[account] == nil, "\(label): \(account) is gone")
+    }
+    expectNoLeak(backend.allText, "backing store after \(label)")
+}
+
+@MainActor
+func testBoundariesClearEveryProviderAccount() async {
+    // Sign-out.
+    do {
+        let group = TempAppGroup("all-signout"); defer { group.cleanUp() }
+        let backend = MemorySecureBackend()
+        let (store, directory) = makeStore("all-signout", backend: backend, group: group)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.scheduleBookingTestSeedSignedInOwner(subject: "user-a", binding: "bind-a")
+        seedEveryProviderAccount(backend, binding: "bind-a")
+        do { try await store.signOut(revokeRemote: false) } catch { expect(false, "signOut threw \(error)") }
+        expectEveryProviderAccountGone(backend, "sign-out")
+    }
+    // Account switch.
+    do {
+        let group = TempAppGroup("all-switch"); defer { group.cleanUp() }
+        let backend = MemorySecureBackend()
+        let (store, directory) = makeStore("all-switch", backend: backend, group: group)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.scheduleBookingTestSeedSignedInOwner(subject: "user-a", binding: "bind-a")
+        store.scheduleBookingTestSeedIdentityActivator()
+        seedEveryProviderAccount(backend, binding: "bind-a")
+        await store.useAnotherAccount(clearGoogleCredential: {})
+        expectEveryProviderAccountGone(backend, "account switch")
+    }
+    // Password-recovery exit.
+    do {
+        let group = TempAppGroup("all-recovery"); defer { group.cleanUp() }
+        let backend = MemorySecureBackend()
+        let (store, directory) = makeStore("all-recovery", backend: backend, group: group)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.scheduleBookingTestSeedSignedInOwner(subject: "user-a", binding: "bind-a")
+        seedEveryProviderAccount(backend, binding: "bind-a")
+        await store.cancelPasswordRecovery()
+        expectEveryProviderAccountGone(backend, "recovery exit")
+    }
+    // Deletion scrub (.all) finished at launch.
+    do {
+        let group = TempAppGroup("all-delete"); defer { group.cleanUp() }
+        let backend = MemorySecureBackend()
+        let (store, directory) = makeStore("all-delete", backend: backend, group: group)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.scheduleBookingTestSeedSignedInOwner(subject: "user-a", binding: "bind-a")
+        seedEveryProviderAccount(backend, binding: "bind-a")
+        do {
+            try Canonical.SnapshotRepository(primaryURL: directory.appending(path: "store.json")).beginAccountScrub(scope: .all)
+        } catch { expect(false, "could not stage a pending deletion scrub: \(error)") }
+        backend.values["auxiliary-account-binding-key.v1"] = Data("device-binding".utf8)
+        let (relaunched, _) = makeStore("all-delete", backend: backend, group: group, directory: directory)
+        expect(!relaunched.isAccountScrubBlocked, "the deletion scrub finished at launch")
+        expectEveryProviderAccountGone(backend, "deletion scrub")
+    }
+    // A boundary wipe failure on a new account fails closed: the next owner
+    // cannot read the previous owner's selection or keys either way.
+    do {
+        let group = TempAppGroup("all-fail"); defer { group.cleanUp() }
+        let backend = MemorySecureBackend()
+        let (store, directory) = makeStore("all-fail", backend: backend, group: group)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        store.scheduleBookingTestSeedSignedInOwner(subject: "user-a", binding: "bind-a")
+        store.scheduleBookingTestSeedIdentityActivator()
+        seedEveryProviderAccount(backend, binding: "bind-a")
+        let failuresBefore = store.aiProviderKeyWipeFailureCount
+        backend.failRemoveKeys = ["aiProvider", "kimiKey"]
+        await store.useAnotherAccount(clearGoogleCredential: {})
+        expect(store.aiProviderKeyWipeFailureCount > failuresBefore, "a selection/new-account wipe failure is counted")
+        let reader = NativeKeychainSecureSettingsStore(backend: backend)
+        expectEqual(reader.readAIProviderSelection(ownerBinding: "bind-b"), nil, "owner B cannot read A's leftover selection")
+        expectEqual(reader.readAIKey(provider: .kimi, ownerBinding: "bind-b"), nil, "owner B cannot read A's leftover Kimi key")
+        backend.failRemoveKeys = []
+        store.retryAccountScrub()
+        expectEveryProviderAccountGone(backend, "retry after a failed wipe")
     }
 }
 
@@ -1169,6 +1594,7 @@ func testAnalyticsNeverCarriesAKey() async {
     store.scheduleBookingTestSeedSignedInOwner(subject: "user-analytics", binding: "bind-analytics")
     expectEqual(store.setAIProviderKey(.anthropic, entry: anthropicKey), .saved(.anthropic), "save Anthropic (analytics)")
     expectEqual(store.setAIProviderKey(.groq, entry: groqKey), .saved(.groq), "save Groq (analytics)")
+    seedOtherProviderKeys(into: backend, binding: "bind-analytics")
 
     // The real call site: ai_chat_sent carries the provider name only.
     adapter.calls = []
@@ -1182,7 +1608,7 @@ func testAnalyticsNeverCarriesAKey() async {
     }
 
     // Adversarial: the key in every slot a mistaken call site could use.
-    for key in [anthropicKey, groqKey, "  \(anthropicKey)\n"] {
+    for key in sampleKeys.map(\.key) + ["  \(anthropicKey)\n", "  \(xaiKey)\n"] {
         transport.track("ai_chat_sent", ["source": .string("organic"), "provider": .string(key)])
         transport.track("ai_chat_sent", ["source": .string("organic"), "provider": .string("anthropic"), "apiKey": .string(key)])
         transport.track("ai_chat_sent", ["source": .string("organic"), "provider": .string("anthropic"), "anthropicKey": .string(key), "groqKey": .string(key)])
@@ -1194,8 +1620,8 @@ func testAnalyticsNeverCarriesAKey() async {
     }
     let observed = adapter.observed + "\n" + diagnostics.map(\.message).joined(separator: "\n")
     expectNoLeak(observed, "analytics adapter calls and diagnostics")
-    for key in [anthropicKey, groqKey] {
-        let label = key.hasPrefix("gsk_") ? "Groq" : "Anthropic"
+    for (provider, key) in sampleKeys {
+        let label = provider.displayName
         expect(NativeAnalyticsPrivacyPolicy.screenNameRejection(key) != nil, "a \(label) key is not a valid screen name")
         expect(NativeAnalyticsPrivacyPolicy.identityRejection(key) != nil, "a \(label) key is not a valid distinct id")
         expectEqual(NativeAnalyticsDiagnostic.sanitizedName(key), "<redacted>", "a \(label) key is never echoed as a name")
@@ -1216,9 +1642,10 @@ func testCrashPayloadsNeverCarryAKey() async {
     store.scheduleBookingTestSeedSignedInOwner(subject: "user-crash", binding: "bind-crash")
     _ = store.setAIProviderKey(.anthropic, entry: anthropicKey)
     _ = store.setAIProviderKey(.groq, entry: groqKey)
+    seedOtherProviderKeys(into: backend, binding: "bind-crash")
 
     // The key in a non-Error value, in the context, and in an Error's text.
-    for key in [anthropicKey, groqKey] {
+    for key in sampleKeys.map(\.key) {
         store.reportError(["code": "401", "message": "invalid x-api-key: \(key)"], context: [
             "context": "coach send failed for \(key)",
             "operation": key,
@@ -1233,7 +1660,7 @@ func testCrashPayloadsNeverCarryAKey() async {
         ]), context: ["context": "coach", "rawError": ["message": key, "hint": "check \(key)"]])
     }
     reporter.waitUntilIdle()
-    expectEqual(adapter.reports.count, 6, "every report reached the adapter")
+    expectEqual(adapter.reports.count, 3 * sampleKeys.count, "every report reached the adapter")
 
     let redaction = NativeErrorRedaction.standard
     var everything = ""
@@ -1248,7 +1675,8 @@ func testCrashPayloadsNeverCarryAKey() async {
                                   mechanismDescription: nil, mechanismData: ["apiKey": anthropicKey])]
         event.extras = report.extras
         event.tags = ["provider": "anthropic", "groqKey": groqKey]
-        event.contexts = ["app": ["anthropicKey": anthropicKey, "note": "sent \(groqKey)"]]
+        event.contexts = ["app": ["anthropicKey": anthropicKey, "note": "sent \(groqKey)"],
+                          "providers": Dictionary(uniqueKeysWithValues: sampleKeys.map { ("\($0.provider.rawValue)Key", $0.key) })]
         event.breadcrumbs = [NativeCrashBreadcrumbPayload(category: "http", type: "http",
                                                           message: "POST https://api.anthropic.com/v1/messages x-api-key: \(anthropicKey)",
                                                           data: ["headers": ["x-api-key": anthropicKey], "value": groqKey])]
@@ -1274,6 +1702,7 @@ func testKeysNeverReachDefaultsAppGroupWidgetOrFiles() async {
     await settle()
     expectEqual(store.setAIProviderKey(.anthropic, entry: anthropicKey), .saved(.anthropic), "save Anthropic (storage)")
     expectEqual(store.setAIProviderKey(.groq, entry: groqKey), .saved(.groq), "save Groq (storage)")
+    seedOtherProviderKeys(into: backend, binding: "bind-storage")
     store.save()
     _ = store.refreshWidgetMirror(force: true)
     await settle()
@@ -1288,8 +1717,10 @@ func testKeysNeverReachDefaultsAppGroupWidgetOrFiles() async {
     expectNoLeak(filesText(in: directory), "business-data files")
     expectNoLeak(store.recordedDiagnostics.joined(separator: "\n"), "AppStore diagnostics")
     expectNoLeak("\(store.settings)", "BusinessSettings projection")
-    expect(NativeAIProviderKeyOwnerTag.open(backend.values["anthropicKey"], binding: "bind-storage") == anthropicKey,
-           "the key lives only in the secure store")
+    for (provider, key) in sampleKeys {
+        expect(NativeAIProviderKeyOwnerTag.open(backend.values[provider.secureAccount], binding: "bind-storage") == key,
+               "the \(provider.displayName) key lives only in the secure store")
+    }
 }
 
 // MARK: - 5. Source checks
@@ -1489,6 +1920,12 @@ struct AIProviderKeyTests {
         testPrecedence()
         testSecureStore()
         testOwnerWipe()
+        testProviderValidation()
+        testPerProviderKeyStore()
+        testProviderSelection()
+        testRemoveAll()
+        testWipeListAgreement()
+        await testBoundariesClearEveryProviderAccount()
         await testAppStoreWiring()
         await testAppStoreOwnerWipe()
         await testAppStoreAccountSwitchWipesKeys()
