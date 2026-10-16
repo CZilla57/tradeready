@@ -302,7 +302,7 @@ These are already written into the spec. Record them in spec §14 at close.
 | 2C transport | Sonnet | done | Merged 6527d607; coach-transport green (orchestrator re-ran), typecheck clean 17/27 with adapter. gate passed as Bool `gateSaysComplex`; unavailable generator → backend with fallback .other |
 | 2D adapter | Sonnet | done | Merged; typecheck clean at iOS 17.0/26.0/27.0 (orchestrator re-ran). Transcript (not flatten); runtime context overflow → doesNotFit; unverified on device |
 | 2E analytics + docs | Haiku | done | Merged. Orchestrator fixed catalog counts 54→56 (AnalyticsTransportTests, Phase11QualificationTests) and added both events to `nativeOnlyEvents`. analytics-event 579, analytics-transport 227 green. phase11-qualification: 1 expected FAIL (new events have no emission yet) — Wave 3 must clear it. Fixture manifest regenerated |
-| merge + compile | orchestrator | running | Release compile + Haiku runner sweep |
+| merge + compile | orchestrator | done | Release BUILD SUCCEEDED (appintentsnltrainingprocessor "Could not archive SSU artifacts" log line, non-fatal — compare vs master at Wave 5). Haiku sweep: 15/16 green; phase11-qualification 1 expected FAIL (no emission yet) |
 | 3 AppStore integration | Opus | running | worktree `coach-ai-providers-integration`; also routes campaign drafting (own key else backend, never on-device) |
 | 4A Settings UI | Sonnet | not started | |
 | 4B caption | Haiku | not started | |
