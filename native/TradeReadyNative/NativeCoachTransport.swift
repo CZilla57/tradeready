@@ -116,6 +116,71 @@ enum NativeCoachTransportError: Error, Equatable, Sendable {
     }
 }
 
+// MARK: - Routing contracts (coach own-key providers and on-device tier)
+//
+// Types only: nothing above or below routes through them yet. Spec:
+// docs/superpowers/specs/2026-10-16-coach-on-device-model-design.md.
+
+/// Where one coach turn goes (§2.1).
+enum NativeCoachRoute: Equatable, Sendable {
+    case ownKey(NativeAIProvider, apiKey: String)
+    /// On-device first, with the backend as backup.
+    case onDevice
+    case backend(NativeCoachBackendReason)
+}
+
+/// Why a turn goes to the backend (§2.1).
+enum NativeCoachBackendReason: String, Equatable, Sendable {
+    /// Pre-iOS 26, ineligible device, Apple Intelligence off, or model not ready.
+    case unavailable
+    /// The complexity gate said no (§4).
+    case complex
+    /// This conversation already used the backend (§2.2).
+    case sticky
+}
+
+/// Which tier produced a reply, for the reply caption and analytics (§2.3).
+enum NativeCoachAnsweredBy: Equatable, Sendable {
+    case ownKey(NativeAIProvider)
+    case onDevice
+    case backend
+}
+
+/// Why an on-device turn fell back to the backend (§5.4). Analytics only;
+/// error text is never recorded.
+enum NativeCoachFallbackReason: String, Equatable, Sendable {
+    case context, guardrail, timeout, empty, other
+}
+
+/// A coach reply and how it was produced (§2.3). `fallback` is set when the
+/// on-device tier was tried first and the backend answered instead.
+struct NativeCoachReply: Equatable, Sendable {
+    var text: String
+    var answeredBy: NativeCoachAnsweredBy
+    var fallback: NativeCoachFallbackReason?
+}
+
+/// The on-device generation seam (§5.1). The FoundationModels adapter lives
+/// in an app-only file; host runners never compile it.
+protocol NativeOnDeviceCoachGenerating: Sendable {
+    /// Synchronous; Settings and routing read it.
+    var isAvailable: Bool { get }
+    func respond(systemPrompt: String, history: [NativeCoachMessage], maxTokens: Int) async throws -> String
+}
+
+/// What the on-device adapter throws (§5.2-§5.4). Cancellation is not
+/// represented here: it is rethrown as `CancellationError` and never falls back.
+enum NativeOnDeviceCoachError: Error, Equatable, Sendable {
+    /// The turn does not fit the context budget (§5.2); also counts as complex.
+    case doesNotFit
+    /// The hang guard's budget ran out (§5.3).
+    case timedOut
+    /// An empty or whitespace-only reply.
+    case empty
+    /// Any other failure, already mapped to its analytics reason.
+    case failed(NativeCoachFallbackReason)
+}
+
 /// Injectable HTTP loader — the URLSession-like seam `NativeInvoiceDelivery.swift`
 /// uses, so host tests never touch the network.
 protocol NativeCoachHTTPDataLoading: Sendable {
