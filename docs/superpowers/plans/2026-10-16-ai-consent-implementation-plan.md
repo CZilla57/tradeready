@@ -187,7 +187,7 @@ There is no Fable review. This change handles no credentials or money: it gates 
 | 2A transport guard | Sonnet | done | Merged 9d81b261. backendAllowed checked after shouldContinue; consentRequired unwrapped. Orchestrator added NativeAIConsent.swift to run-phase10-qualification-tests.sh (outside 2A ownership). coach-transport, phase10, store-integration green |
 | 2B consent sheet | Sonnet | done | Merged 4c9651a9. Registered in a11y viewFileInventory and layout scrollRootInventory; a11y 2306/2306, layout 1119/1119 |
 | 2C analytics + docs | Haiku | done | 70a748e2, merged 1413bcf3. analytics-event 590, transport 227 green; phase11 1 expected FAIL until Wave 3. Runsheet AI-21..AI-26 |
-| merge + compile | orchestrator | running | Release compile in background |
+| merge + compile | orchestrator | done | Release BUILD SUCCEEDED (same non-fatal appintentsnltrainingprocessor SSU log line seen intermittently in the coach run) |
 | 3 AppStore | Opus | running | worktree `ai-consent-integration` |
 | aggregate after 3 | orchestrator | not started | |
 | 4A CoachView | Sonnet | not started | |
