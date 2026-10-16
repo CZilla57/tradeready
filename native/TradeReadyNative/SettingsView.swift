@@ -697,6 +697,11 @@ struct AISettings: View {
     @State private var selection: NativeAIProvider?
     @State private var savedProviders: Set<NativeAIProvider> = []
     @State private var providerFeedback: (message: String, isError: Bool)?
+    /// "AI DATA SHARING" rows (consent spec §4.4), cached like the picker
+    /// state: the grants come from the Keychain, never read in `body`.
+    @State private var consentGrants: [NativeAIConsentGrant] = []
+    @State private var withdrawing: NativeAIConsentGrant?
+    @State private var withdrawFeedback: String?
 
     var body: some View {
         let provider = store.coachProviderSummary
@@ -740,9 +745,47 @@ struct AISettings: View {
             Section("PROVIDER") { LabeledContent("Service", value: provider.service); LabeledContent("Connection", value: provider.connection) }
             Section("PRIVACY") {
                 Text(NativeAIProviderKeyPolicy.privacyText(for: NativeAIProviderKeyPolicy.privacyRoute(for: provider))).font(.caption).foregroundStyle(.secondary)
+                Text(NativeAIProviderKeyPolicy.privacyConsentSentence).font(.caption).foregroundStyle(.secondary)
                 Text(NativeAIProviderKeyPolicy.credentialsNeverInBusinessFileNote).font(.caption).foregroundStyle(.secondary)
             }
+            Section(NativeAIProviderKeyPolicy.dataSharingSectionTitle) {
+                if consentGrants.isEmpty {
+                    Text(NativeAIProviderKeyPolicy.dataSharingEmptyState).font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(consentGrants) { grant in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(grant.recipient.displayName)
+                                Text(NativeAIProviderKeyPolicy.allowedLine(on: grant.grantedAt))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                withdrawing = grant
+                            } label: {
+                                Text(NativeAIProviderKeyPolicy.withdrawButtonTitle).nativeDestructiveText()
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(NativeAIProviderKeyPolicy.withdrawAccessibilityLabel(recipientName: grant.recipient.displayName))
+                        }
+                    }
+                }
+                if let withdrawFeedback {
+                    Text(withdrawFeedback).font(.caption).foregroundStyle(Color.tradeDangerText)
+                }
+            }
         })
+        .confirmationDialog(
+            withdrawing.map { NativeAIProviderKeyPolicy.withdrawConfirmationTitle(recipientName: $0.recipient.displayName) } ?? "",
+            isPresented: Binding(get: { withdrawing != nil }, set: { if !$0 { withdrawing = nil } }),
+            titleVisibility: .visible,
+            presenting: withdrawing
+        ) { grant in
+            Button(NativeAIProviderKeyPolicy.withdrawButtonTitle, role: .destructive) { withdraw(grant) }
+            Button("Cancel", role: .cancel) {}
+        } message: { grant in
+            Text(NativeAIProviderKeyPolicy.withdrawConfirmationMessage(recipientName: grant.recipient.displayName))
+        }
         .confirmationDialog(
             NativeAIProviderKeyPolicy.removeAllKeysConfirmationTitle,
             isPresented: $confirmingRemoveAll,
@@ -762,6 +805,12 @@ struct AISettings: View {
     private func refreshProviderState() {
         selection = store.coachProviderSelection
         savedProviders = Set(NativeAIProvider.allCases.filter { store.aiProviderKeyIsSaved($0) })
+        consentGrants = store.aiConsentGrants
+    }
+
+    private func withdraw(_ grant: NativeAIConsentGrant) {
+        withdrawFeedback = store.withdrawAIConsent(grant.recipient) ? nil : NativeAIProviderKeyPolicy.withdrawFailed
+        refreshProviderState()
     }
 
     private func selectProvider(_ provider: NativeAIProvider?) {

@@ -1723,7 +1723,8 @@ func testSemanticColors(root: URL, sources: [SourceFile]) {
     // 25: Phase 23's Revoke key row on Settings › API access.
     // 26: "Remove data from this device" on the account-mismatch gate.
     // 27: Settings › AI Assistant "Remove all keys" (coach spec 2026-10-16 §3.5).
-    expectEqual(inRowDestructive, 27, "in-row destructive buttons audited")
+    // 28: Settings › AI Assistant AI DATA SHARING "Withdraw" row button (consent spec §4.4).
+    expectEqual(inRowDestructive, 28, "in-row destructive buttons audited")
     if let views = file(sources, "NativeAccessibilityViews.swift") {
         let raw = String(views.raw)
         expect(raw.contains("func nativeDestructiveText() -> some View {\n        modifier(NativeDestructiveText())"),
