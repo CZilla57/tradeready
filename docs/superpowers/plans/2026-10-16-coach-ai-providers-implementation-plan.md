@@ -304,9 +304,9 @@ These are already written into the spec. Record them in spec §14 at close.
 | 2E analytics + docs | Haiku | done | Merged. Orchestrator fixed catalog counts 54→56 (AnalyticsTransportTests, Phase11QualificationTests) and added both events to `nativeOnlyEvents`. analytics-event 579, analytics-transport 227 green. phase11-qualification: 1 expected FAIL (new events have no emission yet) — Wave 3 must clear it. Fixture manifest regenerated |
 | merge + compile | orchestrator | done | Release BUILD SUCCEEDED (appintentsnltrainingprocessor "Could not archive SSU artifacts" log line, non-fatal — compare vs master at Wave 5). Haiku sweep: 15/16 green; phase11-qualification 1 expected FAIL (no emission yet) |
 | 3 AppStore integration | Opus | done | Merged 9a13c7db. Shims removed (0 refs). Follow-up closed fallback-then-backend-error gap (`NativeCoachFallbackBackendError`). store-integration, ai-provider-key 1834/1834, phase11 522/522, coach-transport green. Campaign drafting: own key else backend, never on-device. Interim None/Groq/Anthropic picker added so `ai_provider_selected` is reachable (4A replaces) |
-| 4A Settings UI | Sonnet | running | worktree `coach-ai-providers-settings` |
+| 4A Settings UI | Sonnet | done | Merged. Picker (None + 7, "Key saved" badges), one key card, Remove all with confirmation, route-aware PRIVACY copy. a11y audit in-row destructive count 26→27 for Remove all (review in Wave 6). ai-provider-key 1861/1861, a11y 2300/2300, layout 1113/1113 |
 | 4B caption | Haiku | done | Merged. answeredBy on transcript messages (in memory); caption hidden from copy and folded into the a11y label. Orchestrator added caption-helper test to coach-transport runner (+NativeCoachTranscript, NativeChatMarkdown). a11y 2297/2297, layout 1113/1113 |
-| 5 verification | orchestrator (+ Haiku smoke) | not started | |
+| 5 verification | orchestrator (+ Haiku smoke) | running | |
 | 6 review + fixes | Opus, Fable, Sonnet | not started | |
 | 7 close | orchestrator | not started | |
 
