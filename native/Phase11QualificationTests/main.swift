@@ -1052,7 +1052,9 @@ private func testAnalyticsCatalog(root: URL, sources: [SourceFile]) {
     let unwired = catalogEvents.subtracting(reachable)
     expectEqual(unwired, Set(analyticsExclusions.keys),
                 "Q4 every catalog event without a reachable native emission is a named exclusion")
-    expectEqual(reachable.count, 54, "Q4 54 of 58 catalog events are wired natively")
+    // 56: the AI consent events are emitted from the consent sheet and
+    // Settings call sites (spec 2026-10-16 §5); only the two G1 events stay unwired.
+    expectEqual(reachable.count, 56, "Q4 56 of 58 catalog events are wired natively")
     expectEqual(unreachable, [:], "Q4 every native emission site is reachable (12.00b.3 wired tax_settings_saved)")
     expect(reachable.contains("tax_settings_saved"), "Q4 tax_settings_saved is wired natively (12.00b.3, G2)")
     expect(live.contains("commitTaxSettings"),
