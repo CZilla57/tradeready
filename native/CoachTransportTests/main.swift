@@ -421,9 +421,428 @@ private func testKeyNeverLeaks() async {
     expect(!anthropicBody.contains(secretAnthropic), "the Anthropic request body never carries the key")
 }
 
+
+// MARK: - Route table (§2.1)
+
+private func testRouteTable() {
+    typealias T = NativeCoachTransport
+    for provider in NativeAIProvider.allCases {
+        for available in [false, true] {
+            for complex in [false, true] {
+                for sticky in [false, true] {
+                    expectEqual(
+                        T.route(ownProvider: provider, ownKey: "k", onDeviceAvailable: available, gateSaysComplex: complex, conversationUsedBackend: sticky),
+                        .ownKey(provider, apiKey: "k"),
+                        "own provider with a key always wins (\(provider.rawValue), avail \(available), complex \(complex), sticky \(sticky))"
+                    )
+                }
+            }
+        }
+    }
+    expectEqual(
+        T.route(ownProvider: .openai, ownKey: "", onDeviceAvailable: true, gateSaysComplex: false, conversationUsedBackend: false),
+        .onDevice, "selected provider with no key moves on to on-device"
+    )
+    expectEqual(
+        T.route(ownProvider: .openai, ownKey: "", onDeviceAvailable: false, gateSaysComplex: false, conversationUsedBackend: false),
+        .backend(.unavailable), "selected provider with no key and no on-device goes to the backend"
+    )
+    for complex in [false, true] {
+        for sticky in [false, true] {
+            expectEqual(
+                T.route(ownProvider: nil, ownKey: "", onDeviceAvailable: false, gateSaysComplex: complex, conversationUsedBackend: sticky),
+                .backend(.unavailable), "no key, no on-device -> unavailable regardless of gate/sticky"
+            )
+        }
+    }
+    for complex in [false, true] {
+        expectEqual(
+            T.route(ownProvider: nil, ownKey: "", onDeviceAvailable: true, gateSaysComplex: complex, conversationUsedBackend: true),
+            .backend(.sticky), "sticky outranks the gate"
+        )
+    }
+    expectEqual(
+        T.route(ownProvider: nil, ownKey: "", onDeviceAvailable: true, gateSaysComplex: true, conversationUsedBackend: false),
+        .backend(.complex), "complex gate sends to the backend"
+    )
+    expectEqual(
+        T.route(ownProvider: nil, ownKey: "", onDeviceAvailable: true, gateSaysComplex: false, conversationUsedBackend: false),
+        .onDevice, "simple, fresh, available -> on-device"
+    )
+    expectEqual(
+        T.route(ownProvider: nil, ownKey: "stray", onDeviceAvailable: true, gateSaysComplex: false, conversationUsedBackend: false),
+        .onDevice, "a key without a selected provider is ignored"
+    )
+}
+
+// MARK: - Generic Chat Completions sender (§3.4)
+
+private let chatCompletionsProviders = NativeAIProvider.allCases.filter { $0.wireShape == .chatCompletions }
+
+private func testGenericSenderPerProvider() async {
+    for provider in chatCompletionsProviders {
+        let name = provider.rawValue
+        let loader = FakeLoader()
+        loader.responseData = Data("""
+        {"choices":[{"message":{"content":"\(name) reply"}}]}
+        """.utf8)
+        let transport = NativeCoachTransport(backendBaseURL: nil, loader: loader)
+        do {
+            let reply = try await transport.sendChatCompletions(provider: provider, messages: messages(2), systemPrompt: "SYS", apiKey: "key-\(name)")
+            expectEqual(reply, "\(name) reply", "\(name): reads choices[0].message.content")
+        } catch { failures += 1; print("FAIL: \(name): a valid response should not throw — \(error)") }
+        let request = loader.lastRequest
+        expectEqual(request?.url, provider.endpoint, "\(name): posts to the catalog endpoint")
+        expectEqual(request?.httpMethod, "POST", "\(name): POST")
+        expectEqual(request?.value(forHTTPHeaderField: "Authorization"), "Bearer key-\(name)", "\(name): Bearer auth")
+        expectEqual(request?.value(forHTTPHeaderField: "x-api-key"), nil, "\(name): no x-api-key header")
+        let body = jsonBody(request)
+        expectEqual(body?["model"] as? String, provider.modelID, "\(name): model is the catalog model id")
+        expectEqual(body?[provider.tokenLimitField] as? Int, 600, "\(name): \(provider.tokenLimitField) = 600")
+        for other in ["max_tokens", "max_completion_tokens"] where other != provider.tokenLimitField {
+            expect(body?[other] == nil, "\(name): does not send \(other)")
+        }
+        if provider.sendsTemperature {
+            expectEqual(body?["temperature"] as? Double, 0.7, "\(name): temperature 0.7")
+        } else {
+            expect(body?["temperature"] == nil, "\(name): no temperature")
+        }
+        for (key, value) in provider.extraBody {
+            expect(NSDictionary(dictionary: [key: value.jsonObject]).isEqual(to: [key: body?[key] as Any]), "\(name): extra body key \(key) is merged verbatim")
+        }
+        let expectedKeys = Set(["model", "messages", provider.tokenLimitField] + (provider.sendsTemperature ? ["temperature"] : []) + provider.extraBody.keys)
+        expectEqual(Set(body?.keys.map { $0 } ?? []), expectedKeys, "\(name): body has exactly the expected keys")
+        let sent = body?["messages"] as? [[String: String]]
+        expectEqual(sent?.first?["role"], "system", "\(name): system message first")
+        expectEqual(sent?.count ?? -1, 3, "\(name): system + 2 messages")
+
+        // No system prompt -> no system message; history capped at 20.
+        _ = try? await transport.sendChatCompletions(provider: provider, messages: messages(25), systemPrompt: "", apiKey: "k")
+        let capped = jsonBody(loader.lastRequest)?["messages"] as? [[String: String]]
+        expectEqual(capped?.count ?? -1, 20, "\(name): empty prompt adds no system message, history capped")
+        expectEqual(capped?.first?["content"], "msg-5", "\(name): keeps the most recent 20")
+
+        // Errors.
+        loader.responseData = Data("{\"error\":{\"message\":\"nope-\(name)\"}}".utf8)
+        do {
+            _ = try await transport.sendChatCompletions(provider: provider, messages: messages(1), systemPrompt: nil, apiKey: "k")
+            failures += 1; print("FAIL: \(name): error object should throw")
+        } catch let error as NativeCoachTransportError {
+            expectEqual(error, .providerError("nope-\(name)"), "\(name): surfaces error.message")
+        } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
+        loader.responseData = Data("{\"error\":\"boom\"}".utf8)
+        do {
+            _ = try await transport.sendChatCompletions(provider: provider, messages: messages(1), systemPrompt: nil, apiKey: "k")
+            failures += 1; print("FAIL: \(name): bare-string error should throw")
+        } catch let error as NativeCoachTransportError {
+            expectEqual(error, .providerError("AI error"), "\(name): bare-string error -> AI error")
+        } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
+        loader.responseData = Data("{\"error\":null,\"choices\":[{\"message\":{\"content\":\"fine\"}}]}".utf8)
+        expectEqual(try? await transport.sendChatCompletions(provider: provider, messages: messages(1), systemPrompt: nil, apiKey: "k"), "fine", "\(name): null error is success")
+        loader.responseData = Data("{\"choices\":[{\"message\":{\"content\":\"\"}}]}".utf8)
+        do {
+            _ = try await transport.sendChatCompletions(provider: provider, messages: messages(1), systemPrompt: nil, apiKey: "k")
+            failures += 1; print("FAIL: \(name): empty content should throw")
+        } catch let error as NativeCoachTransportError {
+            expectEqual(error, .emptyResponse, "\(name): empty content -> emptyResponse")
+        } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
+
+        // Missing key.
+        let before = loader.requestCount
+        do {
+            _ = try await transport.sendChatCompletions(provider: provider, messages: messages(1), systemPrompt: nil, apiKey: "")
+            failures += 1; print("FAIL: \(name): empty key should throw")
+        } catch let error as NativeCoachTransportError {
+            expectEqual(error, .missingKey(provider), "\(name): missingKey")
+            expectEqual(error.message, "No AI key set. Add your \(provider.displayName) API key in Settings → AI Assistant.", "\(name): missingKey copy")
+        } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
+        expectEqual(loader.requestCount, before, "\(name): missing key makes no request")
+    }
+    // The Anthropic row is not a Chat Completions provider.
+    do {
+        _ = try await NativeCoachTransport(backendBaseURL: nil, loader: FakeLoader())
+            .sendChatCompletions(provider: .anthropic, messages: messages(1), systemPrompt: nil, apiKey: "k")
+        failures += 1; print("FAIL: anthropic through the generic sender should throw")
+    } catch { }
+}
+
+/// The Groq request body is exactly today's: model, messages, max_tokens,
+/// temperature, and nothing else.
+private func testGroqBodyUnchanged() async {
+    let loader = FakeLoader()
+    loader.responseData = Data("{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}".utf8)
+    let transport = NativeCoachTransport(backendBaseURL: nil, loader: loader)
+    _ = try? await transport.sendGroq(messages: messages(2), systemPrompt: "SYS", apiKey: "gsk-x")
+    let expected: [String: Any] = [
+        "model": "llama-3.1-8b-instant",
+        "messages": [["role": "system", "content": "SYS"], ["role": "user", "content": "msg-0"], ["role": "assistant", "content": "msg-1"]],
+        "max_tokens": 600,
+        "temperature": 0.7,
+    ]
+    expect(NSDictionary(dictionary: jsonBody(loader.lastRequest) ?? [:]).isEqual(to: expected), "Groq request body is identical to the pre-generalization body")
+    expectEqual(loader.lastRequest?.value(forHTTPHeaderField: "Content-Type"), "application/json", "Groq Content-Type unchanged")
+}
+
+// MARK: - Key hygiene per provider
+
+private func testKeyNeverLeaksPerProvider() async {
+    let prompt = "Assistant for Ace Plumbing. Be brief."
+    for provider in NativeAIProvider.allCases {
+        let secret = "SECRET-\(provider.rawValue)-9f8e7d6c"
+        let loader = FakeLoader()
+        loader.responseData = Data("{\"error\":{\"message\":\"rejected\"}}".utf8)
+        let transport = NativeCoachTransport(backendBaseURL: nil, loader: loader)
+        let route = NativeCoachRoute.ownKey(provider, apiKey: secret)
+        do {
+            _ = try await transport.sendMessage(route: route, messages: messages(2), systemPrompt: prompt, sessionBytes: nil)
+            failures += 1; print("FAIL: \(provider.rawValue): error should throw")
+        } catch let error as NativeCoachTransportError {
+            expect(!error.message.contains(secret), "\(provider.rawValue): error message never contains the key")
+        } catch { failures += 1 }
+        let request = loader.lastRequest
+        let bodyText = String(data: request?.httpBody ?? Data(), encoding: .utf8) ?? ""
+        expect(!bodyText.contains(secret), "\(provider.rawValue): request body never carries the key")
+        expect(!(request?.url?.absoluteString ?? "").contains(secret), "\(provider.rawValue): URL never carries the key")
+        let headerValues = (request?.allHTTPHeaderFields ?? [:]).filter { $0.value.contains(secret) }
+        expectEqual(headerValues.count, 1, "\(provider.rawValue): the key appears in exactly one header")
+        let authHeader = provider.wireShape == .anthropicMessages ? "x-api-key" : "Authorization"
+        expect(headerValues.keys.contains(authHeader), "\(provider.rawValue): and it is \(authHeader)")
+        expectEqual(NativeCoachTransportError.missingKey(provider).message.contains(secret), false, "\(provider.rawValue): missing-key copy carries no key")
+    }
+}
+
+// MARK: - Routed send (§2.3, §5.4)
+
+private final class FakeOnDevice: NativeOnDeviceCoachGenerating, @unchecked Sendable {
+    enum Mode { case reply(String), throwing(Error), hangCancellable, hangIgnoringCancellation }
+    var mode: Mode
+    var available = true
+    private let lock = NSLock()
+    private var _calls = 0
+    private var _entered = false
+    private var _sawCancellation = false
+    private var _lastSystemPrompt: String?
+    private var _lastHistory: [NativeCoachMessage] = []
+    private var _lastMaxTokens = 0
+    init(_ mode: Mode) { self.mode = mode }
+
+    var isAvailable: Bool { available }
+    var calls: Int { lock.lock(); defer { lock.unlock() }; return _calls }
+    var entered: Bool { lock.lock(); defer { lock.unlock() }; return _entered }
+    var sawCancellation: Bool { lock.lock(); defer { lock.unlock() }; return _sawCancellation }
+    var lastSystemPrompt: String? { lock.lock(); defer { lock.unlock() }; return _lastSystemPrompt }
+    var lastHistory: [NativeCoachMessage] { lock.lock(); defer { lock.unlock() }; return _lastHistory }
+    var lastMaxTokens: Int { lock.lock(); defer { lock.unlock() }; return _lastMaxTokens }
+
+    func respond(systemPrompt: String, history: [NativeCoachMessage], maxTokens: Int) async throws -> String {
+        lock.withLock {
+            _calls += 1; _entered = true
+            _lastSystemPrompt = systemPrompt; _lastHistory = history; _lastMaxTokens = maxTokens
+        }
+        switch mode {
+        case .reply(let text): return text
+        case .throwing(let error): throw error
+        case .hangCancellable:
+            do { try await Task.sleep(for: .seconds(30)) } catch {
+                lock.withLock { _sawCancellation = true }
+                throw error
+            }
+            return "late"
+        case .hangIgnoringCancellation:
+            for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(100)) }
+            return "late"
+        }
+    }
+}
+
+private let session = Data("{\"access_token\":\"jwt\"}".utf8)
+private let backendURL = URL(string: "https://worker.test")!
+
+private func backendLoader(_ text: String = "Backend reply") -> FakeLoader {
+    let loader = FakeLoader()
+    loader.responseData = Data("{\"text\":\"\(text)\"}".utf8)
+    return loader
+}
+
+/// Today's backend body for this input, produced by the unchanged sender.
+private func referenceBackendBody(messages: [NativeCoachMessage], systemPrompt: String?) async -> [String: Any]? {
+    let loader = backendLoader()
+    _ = try? await NativeCoachTransport(backendBaseURL: backendURL, loader: loader)
+        .sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: session)
+    return jsonBody(loader.lastRequest)
+}
+
+private func testOwnKeyRoutesNeverCallOnDevice() async {
+    for provider in NativeAIProvider.allCases {
+        let fake = FakeOnDevice(.reply("device"))
+        let loader = FakeLoader()
+        loader.responseData = provider.wireShape == .anthropicMessages
+            ? Data("{\"content\":[{\"text\":\"own reply\"}]}".utf8)
+            : Data("{\"choices\":[{\"message\":{\"content\":\"own reply\"}}]}".utf8)
+        let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
+        do {
+            let reply = try await transport.sendMessage(route: .ownKey(provider, apiKey: "k"), messages: messages(1), systemPrompt: "SYS", sessionBytes: session)
+            expectEqual(reply, NativeCoachReply(text: "own reply", answeredBy: .ownKey(provider), fallback: nil), "\(provider.rawValue): ownKey reply")
+        } catch { failures += 1; print("FAIL: \(provider.rawValue): ownKey route should not throw — \(error)") }
+        expectEqual(fake.calls, 0, "\(provider.rawValue): ownKey never calls the on-device generator")
+        expectEqual(loader.requestCount, 1, "\(provider.rawValue): exactly one request")
+        expectEqual(loader.lastRequest?.url, provider.endpoint, "\(provider.rawValue): sent to the provider endpoint")
+    }
+}
+
+private func testOwnKeyErrorsDoNotFallBack() async {
+    let fake = FakeOnDevice(.reply("device"))
+    let loader = FakeLoader()
+    loader.responseData = Data("{\"error\":{\"message\":\"bad key\"}}".utf8)
+    let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
+    do {
+        _ = try await transport.sendMessage(route: .ownKey(.deepseek, apiKey: "k"), messages: messages(1), systemPrompt: nil, sessionBytes: session)
+        failures += 1; print("FAIL: ownKey provider error should throw")
+    } catch let error as NativeCoachTransportError {
+        expectEqual(error, .providerError("bad key"), "ownKey provider errors propagate")
+    } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
+    expectEqual(loader.requestCount, 1, "no backend fallback after an ownKey error")
+    expectEqual(fake.calls, 0, "no on-device attempt after an ownKey error")
+}
+
+private func testBackendRoutes() async {
+    for reason in [NativeCoachBackendReason.unavailable, .complex, .sticky] {
+        let fake = FakeOnDevice(.reply("device"))
+        let loader = backendLoader()
+        let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
+        do {
+            let reply = try await transport.sendMessage(route: .backend(reason), messages: messages(1), systemPrompt: "SYS", sessionBytes: session)
+            expectEqual(reply, NativeCoachReply(text: "Backend reply", answeredBy: .backend, fallback: nil), "backend(\(reason.rawValue)) reply")
+        } catch { failures += 1; print("FAIL: backend route should not throw — \(error)") }
+        expectEqual(fake.calls, 0, "backend(\(reason.rawValue)) never calls the on-device generator")
+        expectEqual(loader.requestCount, 1, "backend(\(reason.rawValue)): one request")
+    }
+}
+
+private func testOnDeviceSuccess() async {
+    let fake = FakeOnDevice(.reply("On-device reply"))
+    let loader = backendLoader()
+    let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
+    let history = messages(25)
+    do {
+        let reply = try await transport.sendMessage(route: .onDevice, messages: history, systemPrompt: "SYS", sessionBytes: session)
+        expectEqual(reply, NativeCoachReply(text: "On-device reply", answeredBy: .onDevice, fallback: nil), "on-device reply")
+    } catch { failures += 1; print("FAIL: on-device success should not throw — \(error)") }
+    expectEqual(loader.requestCount, 0, "on-device success makes zero HTTP requests")
+    expectEqual(fake.calls, 1, "generator called once")
+    expectEqual(fake.lastSystemPrompt, "SYS", "generator gets the system prompt")
+    expectEqual(fake.lastHistory, Array(history.suffix(20)), "generator gets the last 20 messages")
+    expectEqual(fake.lastMaxTokens, 600, "generator gets maxTokens 600")
+}
+
+private func testOnDeviceFailuresFallBack() async {
+    struct Boom: Error {}
+    let cases: [(String, FakeOnDevice.Mode, NativeCoachFallbackReason)] = [
+        ("generic throw", .throwing(Boom()), .other),
+        ("doesNotFit", .throwing(NativeOnDeviceCoachError.doesNotFit), .context),
+        ("timedOut thrown", .throwing(NativeOnDeviceCoachError.timedOut), .timeout),
+        ("empty thrown", .throwing(NativeOnDeviceCoachError.empty), .empty),
+        ("failed(guardrail)", .throwing(NativeOnDeviceCoachError.failed(.guardrail)), .guardrail),
+        ("empty reply", .reply(""), .empty),
+        ("whitespace reply", .reply(" \n\t "), .empty),
+        ("hang (cancellable)", .hangCancellable, .timeout),
+        ("hang (ignores cancellation)", .hangIgnoringCancellation, .timeout),
+    ]
+    let history = messages(3)
+    let reference = await referenceBackendBody(messages: history, systemPrompt: "SYS")
+    for (name, mode, reason) in cases {
+        let fake = FakeOnDevice(mode)
+        let loader = backendLoader()
+        let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake, onDeviceTimeout: .milliseconds(80))
+        do {
+            let reply = try await transport.sendMessage(route: .onDevice, messages: history, systemPrompt: "SYS", sessionBytes: session)
+            expectEqual(reply, NativeCoachReply(text: "Backend reply", answeredBy: .backend, fallback: reason), "\(name): backend answers with fallback \(reason.rawValue)")
+        } catch { failures += 1; print("FAIL: \(name): fallback should not throw — \(error)") }
+        expectEqual(loader.requestCount, 1, "\(name): exactly one backend request")
+        expect(NSDictionary(dictionary: jsonBody(loader.lastRequest) ?? [:]).isEqual(to: reference ?? [:]), "\(name): backend body equals today's backend body")
+        expectEqual(loader.lastRequest?.value(forHTTPHeaderField: "Authorization"), "Bearer jwt", "\(name): backend auth unchanged")
+        if case .hangCancellable = mode {
+            try? await Task.sleep(for: .milliseconds(50))
+            expect(fake.sawCancellation, "\(name): the timed-out generation is cancelled")
+        }
+    }
+}
+
+private func testOnDeviceUnavailableFallsBack() async {
+    // nil generator and an unavailable generator both go straight to the backend.
+    let fake = FakeOnDevice(.reply("device"))
+    fake.available = false
+    for (name, generator) in [("nil", nil), ("unavailable", fake)] as [(String, FakeOnDevice?)] {
+        let loader = backendLoader()
+        let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: generator)
+        do {
+            let reply = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session)
+            expectEqual(reply, NativeCoachReply(text: "Backend reply", answeredBy: .backend, fallback: .other), "\(name) generator: backend with fallback .other")
+        } catch { failures += 1; print("FAIL: \(name) generator should fall back — \(error)") }
+        expectEqual(loader.requestCount, 1, "\(name) generator: one backend request")
+    }
+    expectEqual(fake.calls, 0, "an unavailable generator is never asked to respond")
+}
+
+private func testBackendErrorAfterFallbackSurfaces() async {
+    let fake = FakeOnDevice(.throwing(NativeOnDeviceCoachError.empty))
+    let loader = FakeLoader()
+    loader.status = 429
+    loader.responseData = Data("{\"error\":\"slow down\"}".utf8)
+    let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake)
+    do {
+        _ = try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session)
+        failures += 1; print("FAIL: a backend error after fallback should throw")
+    } catch let error as NativeCoachTransportError {
+        expectEqual(error, .providerError("slow down"), "backend errors surface as today")
+    } catch { failures += 1; print("FAIL: wrong error type: \(error)") }
+    expectEqual(fake.calls, 1, "no on-device retry after a backend failure")
+    expectEqual(loader.requestCount, 1, "no second backend request")
+}
+
+private func testCancellationDuringOnDeviceDoesNotFallBack() async {
+    let fake = FakeOnDevice(.hangCancellable)
+    let loader = backendLoader()
+    let transport = NativeCoachTransport(backendBaseURL: backendURL, loader: loader, onDevice: fake, onDeviceTimeout: .seconds(30))
+    let task = Task {
+        try await transport.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: "SYS", sessionBytes: session)
+    }
+    for _ in 0..<200 where !fake.entered { try? await Task.sleep(for: .milliseconds(10)) }
+    expect(fake.entered, "generation started before cancelling")
+    task.cancel()
+    do {
+        _ = try await task.value
+        failures += 1; print("FAIL: a cancelled turn should throw")
+    } catch {
+        expect(error is CancellationError, "cancellation is rethrown as CancellationError (got \(error))")
+    }
+    expectEqual(loader.requestCount, 0, "cancellation makes no backend request")
+    try? await Task.sleep(for: .milliseconds(50))
+    expect(fake.sawCancellation, "the generation task is cancelled too")
+
+    // A generator that throws its own error because it was cancelled still must not fall back.
+    struct Wrapped: Error {}
+    final class Gen: NativeOnDeviceCoachGenerating, @unchecked Sendable {
+        var isAvailable: Bool { true }
+        func respond(systemPrompt: String, history: [NativeCoachMessage], maxTokens: Int) async throws -> String {
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+            throw Wrapped()
+        }
+    }
+    let loader2 = backendLoader()
+    let transport2 = NativeCoachTransport(backendBaseURL: backendURL, loader: loader2, onDevice: Gen(), onDeviceTimeout: .seconds(30))
+    let task2 = Task { try await transport2.sendMessage(route: .onDevice, messages: messages(1), systemPrompt: nil, sessionBytes: session) }
+    try? await Task.sleep(for: .milliseconds(30))
+    task2.cancel()
+    do { _ = try await task2.value; failures += 1; print("FAIL: cancelled turn (wrapped error) should throw") }
+    catch { expect(error is CancellationError, "a non-cancellation error thrown after cancel is still CancellationError") }
+    expectEqual(loader2.requestCount, 0, "no backend request after cancel (wrapped error)")
+}
+
 // MARK: - Runner
 
 testProviderPrecedence()
+testRouteTable()
 
 let group = DispatchGroup()
 group.enter()
@@ -449,6 +868,17 @@ Task {
     await testTransportFailurePropagates()
     await testSendMessageRouting()
     await testKeyNeverLeaks()
+    await testGenericSenderPerProvider()
+    await testGroqBodyUnchanged()
+    await testKeyNeverLeaksPerProvider()
+    await testOwnKeyRoutesNeverCallOnDevice()
+    await testOwnKeyErrorsDoNotFallBack()
+    await testBackendRoutes()
+    await testOnDeviceSuccess()
+    await testOnDeviceFailuresFallBack()
+    await testOnDeviceUnavailableFallsBack()
+    await testBackendErrorAfterFallbackSurfaces()
+    await testCancellationDuringOnDeviceDoesNotFallBack()
     group.leave()
 }
 group.wait()
