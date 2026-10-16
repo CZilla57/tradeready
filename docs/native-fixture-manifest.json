@@ -87,7 +87,7 @@
    "testSources": [
     {
      "path": "native/AIProviderKeyTests",
-     "sha256": "291a403c2590620a54b45740961b6d2cb888fcce49e3c477a0dede520214bca2"
+     "sha256": "a402c40e1057c19cabd17e8beb18173c166c2b5562f7988fb7b564cf7acb16f5"
     }
    ],
    "fixtures": []
@@ -655,7 +655,7 @@
    "testSources": [
     {
      "path": "native/ErrorRedactionTests",
-     "sha256": "f1ab981ba7dfc42567823f08a66ceca8df154eabbd1c631f0bb37d28eb3a7c63"
+     "sha256": "d52188a2bd91be0a4533e88ef2766861157d4a34a4ae2db94e1f165e01aa24e6"
     }
    ],
    "fixtures": []
