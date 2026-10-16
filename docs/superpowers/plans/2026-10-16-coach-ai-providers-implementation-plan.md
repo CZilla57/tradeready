@@ -298,11 +298,11 @@ These are already written into the spec. Record them in spec §14 at close.
 | 0.3 provider facts | Haiku | done | Spec §14.1; orchestrator verified gaps → §14.2 (Gemini deferred: AQ. keys; reasoning off via extra body; kimi-k2.6; openrouter/auto). Commit e04543bb |
 | 1 contracts | Sonnet | done | ea92c04d; merged with gate at bde0df5f; coach-transport, ai-provider-key, phase10, store-integration green; iOS 17 typecheck clean |
 | 2A gate | Sonnet | done | Branch `feat/coach-ai-providers-gate` 5bb83385; inflection suffixes + list-marker fix added in follow-up; runner green (orchestrator re-ran) |
-| 2B key layer | Sonnet | running | worktree `coach-ai-providers-keys` |
+| 2B key layer | Sonnet | done | Merged ea743d97. ai-provider-key 1110/1110, error-redaction 826/826 (orchestrator re-ran). New store APIs use `provider:` labels; explicit None stored as empty item; removing a key keeps the selection (Wave 3 treats selection without key as fall-through, per §2.1) |
 | 2C transport | Sonnet | done | Merged 6527d607; coach-transport green (orchestrator re-ran), typecheck clean 17/27 with adapter. gate passed as Bool `gateSaysComplex`; unavailable generator → backend with fallback .other |
 | 2D adapter | Sonnet | done | Merged; typecheck clean at iOS 17.0/26.0/27.0 (orchestrator re-ran). Transcript (not flatten); runtime context overflow → doesNotFit; unverified on device |
 | 2E analytics + docs | Haiku | done | Merged. Orchestrator fixed catalog counts 54→56 (AnalyticsTransportTests, Phase11QualificationTests) and added both events to `nativeOnlyEvents`. analytics-event 579, analytics-transport 227 green. phase11-qualification: 1 expected FAIL (new events have no emission yet) — Wave 3 must clear it. Fixture manifest regenerated |
-| merge + compile | orchestrator | not started | |
+| merge + compile | orchestrator | running | Release compile + Haiku runner sweep |
 | 3 AppStore integration | Opus | not started | |
 | 4A Settings UI | Sonnet | not started | |
 | 4B caption | Haiku | not started | |
