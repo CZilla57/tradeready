@@ -305,7 +305,7 @@ These are already written into the spec. Record them in spec §14 at close.
 | merge + compile | orchestrator | done | Release BUILD SUCCEEDED (appintentsnltrainingprocessor "Could not archive SSU artifacts" log line, non-fatal — compare vs master at Wave 5). Haiku sweep: 15/16 green; phase11-qualification 1 expected FAIL (no emission yet) |
 | 3 AppStore integration | Opus | done | Merged 9a13c7db. Shims removed (0 refs). Follow-up closed fallback-then-backend-error gap (`NativeCoachFallbackBackendError`). store-integration, ai-provider-key 1834/1834, phase11 522/522, coach-transport green. Campaign drafting: own key else backend, never on-device. Interim None/Groq/Anthropic picker added so `ai_provider_selected` is reachable (4A replaces) |
 | 4A Settings UI | Sonnet | running | worktree `coach-ai-providers-settings` |
-| 4B caption | Haiku | running | worktree `coach-ai-providers-caption` |
+| 4B caption | Haiku | done | Merged. answeredBy on transcript messages (in memory); caption hidden from copy and folded into the a11y label. Orchestrator added caption-helper test to coach-transport runner (+NativeCoachTranscript, NativeChatMarkdown). a11y 2297/2297, layout 1113/1113 |
 | 5 verification | orchestrator (+ Haiku smoke) | not started | |
 | 6 review + fixes | Opus, Fable, Sonnet | not started | |
 | 7 close | orchestrator | not started | |
