@@ -184,11 +184,11 @@ There is no Fable review. This change handles no credentials or money: it gates 
 |---|---|---|---|
 | 0 setup | orchestrator | done | Spec committed to master f28a5c4f; worktree `.claude/worktrees/ai-consent` on `feat/ai-consent` |
 | 1 core | Sonnet | done | ec59d59d. ai-provider-key 2083/2083, migration, deletion, store-integration, error-redaction green. Context lines for campaign/receipt/pricebook read "To …, TradeReady needs to send it to {name}." (spec gave "…"); grants(in:) empty on version mismatch |
-| 2A transport guard | Sonnet | running | worktree `ai-consent-transport` |
-| 2B consent sheet | Sonnet | running | worktree `ai-consent-sheet` |
+| 2A transport guard | Sonnet | done | Merged 9d81b261. backendAllowed checked after shouldContinue; consentRequired unwrapped. Orchestrator added NativeAIConsent.swift to run-phase10-qualification-tests.sh (outside 2A ownership). coach-transport, phase10, store-integration green |
+| 2B consent sheet | Sonnet | done | Merged 4c9651a9. Registered in a11y viewFileInventory and layout scrollRootInventory; a11y 2306/2306, layout 1119/1119 |
 | 2C analytics + docs | Haiku | done | 70a748e2, merged 1413bcf3. analytics-event 590, transport 227 green; phase11 1 expected FAIL until Wave 3. Runsheet AI-21..AI-26 |
-| merge + compile | orchestrator | not started | |
-| 3 AppStore | Opus | not started | |
+| merge + compile | orchestrator | running | Release compile in background |
+| 3 AppStore | Opus | running | worktree `ai-consent-integration` |
 | aggregate after 3 | orchestrator | not started | |
 | 4A CoachView | Sonnet | not started | |
 | 4B entry points | Sonnet | not started | |
