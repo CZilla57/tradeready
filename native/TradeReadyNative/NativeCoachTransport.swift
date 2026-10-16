@@ -145,9 +145,15 @@ enum NativeCoachTransportError: Error, Equatable, Sendable {
     /// A transport-level failure (network error, non-2xx from the backend, or
     /// an unparseable response body) with no provider-supplied message.
     case unavailable
+    /// The on-device tier failed and the owner has not allowed TradeReady AI,
+    /// so no backend request was made (consent spec §4.2). Not a backend
+    /// failure; the UI handles it with the consent sheet, not an error bubble.
+    case consentRequired(NativeAIRecipient)
 
     var message: String {
         switch self {
+        case .consentRequired(let recipient):
+            return "Permission needed to send this to \(recipient.displayName)."
         case .missingKey(let provider):
             return "No AI key set. Add your \(provider.displayName) API key in Settings → AI Assistant."
         case .backendNotConfigured:
@@ -306,12 +312,19 @@ struct NativeCoachTransport: Sendable {
     /// moved on while the on-device model ran) the transport throws
     /// `CancellationError` and makes no backend request, so the previous
     /// owner's session token and business summary are never sent.
+    ///
+    /// `backendAllowed` is checked right after `shouldContinue` at the same
+    /// fallback point: when false the transport throws
+    /// `NativeCoachTransportError.consentRequired(.tradeReadyAI)` (unwrapped,
+    /// since no backend call happened) and makes no backend request. Own-key
+    /// and plain `.backend` routes ignore it; the store pre-checks those.
     func sendMessage(
         route: NativeCoachRoute,
         messages: [NativeCoachMessage],
         systemPrompt: String?,
         sessionBytes: Data?,
-        shouldContinue: @Sendable () async -> Bool = { true }
+        shouldContinue: @Sendable () async -> Bool = { true },
+        backendAllowed: Bool = true
     ) async throws -> NativeCoachReply {
         switch route {
         case .ownKey(let provider, let key):
@@ -330,7 +343,7 @@ struct NativeCoachTransport: Sendable {
             guard let generator = onDevice, generator.isAvailable else {
                 // Routed on-device but the tier vanished (or was never
                 // injected): not a generation failure, so `.other`.
-                return try await backendFallback(.other, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue)
+                return try await backendFallback(.other, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue, backendAllowed: backendAllowed)
             }
             let reason: NativeCoachFallbackReason
             do {
@@ -345,7 +358,7 @@ struct NativeCoachTransport: Sendable {
                 reason = Self.fallbackReason(for: error)
             }
             try Task.checkCancellation()
-            return try await backendFallback(reason, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue)
+            return try await backendFallback(reason, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue, backendAllowed: backendAllowed)
         }
     }
 
@@ -358,9 +371,11 @@ struct NativeCoachTransport: Sendable {
         messages: [NativeCoachMessage],
         systemPrompt: String?,
         sessionBytes: Data?,
-        shouldContinue: @Sendable () async -> Bool
+        shouldContinue: @Sendable () async -> Bool,
+        backendAllowed: Bool
     ) async throws -> NativeCoachReply {
         guard await shouldContinue() else { throw CancellationError() }
+        guard backendAllowed else { throw NativeCoachTransportError.consentRequired(.tradeReadyAI) }
         let text: String
         do {
             text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
