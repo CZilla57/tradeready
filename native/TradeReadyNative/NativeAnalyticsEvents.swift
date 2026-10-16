@@ -256,10 +256,25 @@ extension NativeAnalyticsEvent {
         ])
     }
 
-    /// `provider` is `NativeCoachProviderSummary.analyticsName`
-    /// (`anthropic` | `groq` | `backend`).
+    /// `provider` is the planned route (spec 2026-10-16 §7): a `NativeAIProvider`
+    /// raw value, `on_device`, or `backend`.
     static func aiChatSent(_ source: CoachSource, provider: String) -> Self {
         .init("ai_chat_sent", ["source": .string(source.rawValue), "provider": .string(provider)])
+    }
+
+    /// `reason` is `unavailable | complex | sticky | on_device_failed`. `detail`
+    /// is the gate rule or fallback reason, and is omitted when nil. Enum
+    /// strings only: never prompt text, error text or key material.
+    static func aiChatBackendUsed(reason: String, detail: String?) -> Self {
+        var properties: [String: NativeAnalyticsValue] = ["reason": .string(reason)]
+        if let detail { properties["detail"] = .string(detail) }
+        return .init("ai_chat_backend_used", properties)
+    }
+
+    /// `provider` is the own-key provider's `rawValue`, or `none` when the
+    /// Settings picker is cleared.
+    static func aiProviderSelected(_ provider: String) -> Self {
+        .init("ai_provider_selected", ["provider": .string(provider)])
     }
 
     // MARK: API access (Roadmap Phase 23, open-API spec §9; native-only)

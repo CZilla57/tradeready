@@ -866,8 +866,11 @@ private let analyticsExclusions: [String: String] = [
     "booking_update_opened": "G1: no native remote-push surface; \(cutoverOwner)",
 ]
 /// Native-only catalog events with no RN `track(` site, each with its source.
-/// Roadmap Phase 23 (open-API spec §9) adds the two API-key events.
+/// Roadmap Phase 23 (open-API spec §9) adds the two API-key events; the coach
+/// own-key/on-device spec (2026-10-16 §7) adds the two coach routing events.
 private let nativeOnlyEvents: [String: String] = [
+    "ai_chat_backend_used": "Coach own-key/on-device spec 2026-10-16 §7 (native-only)",
+    "ai_provider_selected": "Coach own-key/on-device spec 2026-10-16 §7 (native-only)",
     "api_key_created": "Roadmap Phase 23 open API (native-only)",
     "api_key_revoked": "Roadmap Phase 23 open API (native-only)",
 ]
@@ -994,7 +997,8 @@ private func testAnalyticsCatalog(root: URL, sources: [SourceFile]) {
     }
     let catalogEvents = Set(catalog.events.keys)
     // 54: Phase 23 adds api_key_created and api_key_revoked (native-only).
-    expectEqual(catalogEvents.count, 54, "Q4 the §9.5 catalog holds 54 events")
+    // 56: the coach adds ai_chat_backend_used and ai_provider_selected (native-only).
+    expectEqual(catalogEvents.count, 56, "Q4 the §9.5 catalog holds 56 events")
 
     // RN call sites == catalog.
     let rn = rnTrackedEvents(root: root)

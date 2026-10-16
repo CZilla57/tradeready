@@ -156,6 +156,21 @@ either builds it, decides it, or records a dated waiver.
 | AI-3 | P4 | Sign out and back in; separately delete the account | Both keys are gone after each | REL, STD18, STG | [ ] |
 | AI-4 | P4 | Save both keys. "Use another account" from "Cloud data unavailable" and sign in as B; repeat with the password-recovery link (cancel it; separately finish it) | B sees "Not set" for both keys and the Provider row reads TradeReady AI; no key survives either exit (see OI-4 items 3 and 4) | REL, STD18, STG | [ ] |
 | AI-5 | P4, R2 | REL+KEYS: enter a key, send a coach message | No Sentry event, PostHog event or `$screen` payload contains the key | REL+KEYS, STD18 | [ ] |
+| AI-6 | §9.3 | Save a real OpenAI key, select OpenAI in the provider picker, send a coach message | The coach answers through OpenAI, and the Provider row reads OpenAI | REL, STD18 (owner-held OpenAI key) | [ ] |
+| AI-7 | §9.3 | Save a real xAI key, select xAI, send a coach message | The coach answers through xAI, and the Provider row reads xAI | REL, STD18 (owner-held xAI key) | [ ] |
+| AI-8 | §9.3 | Save a real DeepSeek key, select DeepSeek, send a coach message | The coach answers through DeepSeek, and the Provider row reads DeepSeek | REL, STD18 (owner-held DeepSeek key) | [ ] |
+| AI-9 | §9.3 | Save a real Kimi key, select Kimi, send a coach message | The coach answers through Kimi, and the Provider row reads Kimi | REL, STD18 (owner-held Kimi key) | [ ] |
+| AI-10 | §9.3 | Save a real OpenRouter key, select OpenRouter, send a coach message | The coach answers through OpenRouter, and the Provider row reads OpenRouter | REL, STD18 (owner-held OpenRouter key) | [ ] |
+| AI-11 | §9.3 | Save an `sk-` key under a provider that rejects it (for example an OpenAI key selected as DeepSeek), then send a coach message | The reply shows that provider's own error, not a successful answer | REL, STD18 | [ ] |
+| AI-12 | §9.3 | Apple Intelligence on: send a simple prompt | The reply is generated on-device and shows the reply caption (spec §6.1) | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
+| AI-13 | §9.3 | Apple Intelligence off: send a simple prompt | The backend answers, with no on-device caption | Simulator (Apple Silicon Mac, Apple Intelligence off) | [ ] |
+| AI-14 | §9.3 | Airplane mode: send a simple prompt | The reply is generated on-device and shows the reply caption | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
+| AI-15 | §9.3 | Airplane mode: send a complex prompt (one that trips a §4.2 gate rule) | The backend is called and fails with the backend error state; no on-device answer is shown | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
+| AI-16 | §9.3 | Model not ready (Apple Intelligence model not yet available): send a simple prompt | The backend answers | Simulator (Apple Silicon Mac, Apple Intelligence on, model not ready) | [ ] |
+| AI-17 | §9.3 | Build a long thread past the §5.2 context budget, then send a message | The backend answers, and later simple prompts in that thread stay on the backend (sticky) | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
+| AI-18 | §9.3 | Tap "New chat" while an on-device generation is running | The generation stops and no backend call is made | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
+| AI-19 | §9.3, §5.3 | Trigger the hang guard on an on-device generation and time it | The on-device attempt is abandoned at the guard time and the backend answers; record the measured guard time | REL, oldest eligible physical device (the Simulator cannot prove timing) | [ ] |
+| AI-20 | §9.3, §4.3 | Quality check: run the §4.3 prompts plus about 10 free-form owner questions on-device and on the backend | Both answers are recorded for every prompt; the recorded set is the evidence for tuning the complexity gate (spec §11) | Simulator (Apple Silicon Mac, Apple Intelligence on) | [ ] |
 
 ## Accessibility (11.10a, 11.10b)
 

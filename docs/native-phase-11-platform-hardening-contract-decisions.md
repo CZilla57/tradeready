@@ -1243,7 +1243,9 @@ Types below: `bool`, `number`, `string`, `string[]`, a literal (`true`), or an e
 | `payment_voided` | `amount: number`, `method: PaymentMethod` | `screens/InvoicesScreen.tsx:407` | — |
 | `invoice_finalized` | `source: from_job` | `screens/CreateInvoiceFromJobScreen.tsx:226` | — |
 | `invoice_created` | variants: `{source: from_job, mode: create\|requestDeposit\|finalize}` · `{source: manual}` · `{source: auto_on_complete, usedTrackedTime: bool, autoEmailQueued: bool}` | `screens/CreateInvoiceFromJobScreen.tsx:245`; `screens/AddInvoiceScreen.tsx:109`; `utils/autoInvoice.ts:337` | — |
-| `ai_chat_sent` | `source: insight_prefill\|organic`, `provider: anthropic\|groq\|backend` | `screens/ChatScreen.tsx:166` (before send) | `N/AppStore.swift:8447` |
+| `ai_chat_backend_used` | `reason: unavailable\|complex\|sticky\|on_device_failed`, `detail?: pricing\|tax\|math\|length\|multiPart\|depth\|context\|guardrail\|timeout\|empty\|other` | — (native-only, coach own-key spec §7) | native-only (spec §7) |
+| `ai_chat_sent` | `source: insight_prefill\|organic`, `provider: anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter\|on_device\|backend` | `screens/ChatScreen.tsx:166` (before send) | `N/AppStore.swift:8447` |
+| `ai_provider_selected` | `provider: anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter\|none` | — (native-only, coach own-key spec §7) | native-only (spec §7) |
 | `review_request_sent` | `channel: sms\|email`, `source: notification\|job_detail` | `screens/ReviewRequestScreen.tsx:125`, `:139` | — |
 | `on_my_way_sent` | `{}` | `screens/TodayScreen.tsx:653`; `screens/JobDetailScreen.tsx:806` (only if the composer opened) | **missing (m6)** |
 | `appointment_confirm_sent` | `{}` | `screens/JobDetailScreen.tsx:806` | — |
@@ -1317,7 +1319,9 @@ JSON. Each event maps to a list of allowed property-shape variants.
     "InsightKind": ["labor_overrun","low_margin_estimate","uninvoiced_complete","due_soon","open_slot","unscheduled_approved","maintenance_due","warranty_expiring","expense_anomaly","quote_expiring","quote_expired"]
   },
   "events": {
-    "ai_chat_sent": [{"source": "insight_prefill|organic", "provider": "anthropic|groq|backend"}],
+    "ai_chat_backend_used": [{"reason": "unavailable|complex|sticky|on_device_failed", "detail?": "pricing|tax|math|length|multiPart|depth|context|guardrail|timeout|empty|other"}],
+    "ai_chat_sent": [{"source": "insight_prefill|organic", "provider": "anthropic|openai|xai|deepseek|kimi|groq|openrouter|on_device|backend"}],
+    "ai_provider_selected": [{"provider": "anthropic|openai|xai|deepseek|kimi|groq|openrouter|none"}],
     "api_key_created": [{"scopeCount": "number"}],
     "api_key_revoked": [{"scopeCount": "number"}],
     "appointment_confirm_opened": [{}],
@@ -1403,7 +1407,7 @@ with the no-op `NativeNoOpAnalytics`. It is injected into `AppStore` at
 | `N/AppStore.swift:8294` | `setup_checklist_dismissed` | `doneCount: String` | Must be a number |
 | `N/AppStore.swift:8316` | `sample_job_opened` | none | — |
 | `N/AppStore.swift:8353` | `insight_dismissed` / `insight_snoozed` | `kind`, `insightId`, `days: String` | `days` must be a number |
-| `N/AppStore.swift:8447` | `ai_chat_sent` | `source`, `provider` (`coachProviderSummary.analyticsName`) | Check that the provider values are exactly `anthropic\|groq\|backend` |
+| `N/AppStore.swift:8447` | `ai_chat_sent` | `source`, `provider` (`coachProviderSummary.analyticsName`) | Check that the provider values are exactly `anthropic\|openai\|xai\|deepseek\|kimi\|groq\|openrouter\|on_device\|backend` |
 | `N/AppStore.swift:8505` | `insight_shown` | `kinds`, `ids` comma-joined | Must be string arrays |
 | `N/AppStore.swift:8512` / `:8516` / `:8520` | `insight_tapped` / `insight_coach_opened` / `insight_reason_viewed` | `kind` | — |
 | `N/AppStore.swift:8527` | `setup_checklist_task_opened` | `task` | — |
