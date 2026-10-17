@@ -1748,7 +1748,7 @@
    "testSources": [
     {
      "path": "native/StoreIntegrationTests",
-     "sha256": "e28a8ec5b93fde9ffe03a8055eccf560c1588113c77436147aa49ac4439e683c"
+     "sha256": "70eb1c9a85f779993a20886d034fe249d318f2bbb8eebb5bfb8db3e2eb020e64"
     },
     {
      "path": "native/CanonicalTests",
