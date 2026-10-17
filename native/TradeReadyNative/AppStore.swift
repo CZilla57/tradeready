@@ -13548,6 +13548,10 @@ extension AppStore {
     /// The consent sheet's "Not now" (or a dismissal): records nothing and
     /// emits `ai_consent_decided(declined)` (§5).
     func declineAIConsent(_ recipient: NativeAIRecipient, surface: NativeAIFeature) {
+        // Spec C4: after the coach fallback asked and the owner declined, the
+        // chat must not stay pinned to the backend, or on-device is never tried
+        // again and every question re-prompts. Allow keeps the sticky flag.
+        if surface == .coachFallback { coachBackendStickyTicket = nil }
         emitAnalytics(.aiConsentDecided(recipient: recipient.storageID, decision: "declined", surface: surface.rawValue))
     }
 
@@ -14401,10 +14405,14 @@ extension AppStore {
                 },
                 // Finding 2: re-read at fallback time, so a withdrawal during
                 // on-device generation is honoured.
+                // An owner present at turn start who then disappears (a pending
+                // key wipe mid-turn) is NOT "no owner": the session bytes were
+                // captured under that owner, so no grant means no backend call.
                 backendAllowed: { [weak self] in
                     guard let self else { return false }
                     return await MainActor.run {
-                        self.aiConsentOwnerBinding == nil || self.isAIConsentGranted(.tradeReadyAI)
+                        !hasConsentOwner
+                            || (self.aiConsentOwnerBinding != nil && self.isAIConsentGranted(.tradeReadyAI))
                     }
                 }
             )
@@ -15605,6 +15613,13 @@ extension AppStore {
     /// Production never calls this.
     func testReplayWidgetActions() {
         replayVerifiedWidgetActionsIfPossible()
+    }
+
+    /// Test-only: leaves the durable `.aiKeyWipe` step pending while the
+    /// verified binding and conversation ticket stay unchanged (the first wipe
+    /// of an account switch), so `aiConsentOwnerBinding` reads nil mid-turn.
+    func testMarkAIKeyWipePending() {
+        boundaryStepsPendingInMemory.insert(.aiKeyWipe)
     }
 
     /// Test-only: clears the seeded owner identity (simulates sign-out for

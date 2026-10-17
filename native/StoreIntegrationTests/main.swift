@@ -6492,6 +6492,78 @@ struct StoreIntegrationTests {
                            "consent mid-generation: with consent in place the fallback still runs")
                 }
 
+                // R1: an owner present at turn start whose binding disappears
+                // mid-turn (pending .aiKeyWipe, ticket unchanged) must not turn
+                // "no owner" into "backend allowed" with the captured session.
+                do {
+                    let fake = CoachFakeOnDevice()
+                    fake.error = NativeOnDeviceCoachError.doesNotFit
+                    let loader = CoachRouteTestLoader()
+                    let recorder = RecordingAnalytics()
+                    let store = try makeCoachStore("consent-owner-vanishes", onDevice: fake, loader: loader, recorder: recorder,
+                                                    keychain: HostInMemoryKeychain())
+                    expect(store.grantAIConsent(.tradeReadyAI, surface: .coachFallback), "R1: granted before the turn")
+                    fake.duringRespond = { await MainActor.run { store.testMarkAIKeyWipePending() } }
+                    do {
+                        _ = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                        expect(false, "R1: a vanished owner binding blocks the fallback")
+                    } catch let error as NativeCoachTransportError {
+                        expect(error == .consentRequired(.tradeReadyAI), "R1 owner vanishes mid-turn: consentRequired (got \(error))")
+                    } catch {
+                        expect(false, "R1: wrong error \(error)")
+                    }
+                    expect(fake.calls == 1 && loader.hosts.isEmpty, "R1 owner vanishes mid-turn: zero backend requests")
+                    expect(events(recorder, "ai_chat_backend_used").isEmpty, "R1 owner vanishes mid-turn: no ai_chat_backend_used")
+                }
+                // R1 control: no owner at turn start -> today's behavior.
+                do {
+                    let fake = CoachFakeOnDevice()
+                    fake.error = NativeOnDeviceCoachError.doesNotFit
+                    let loader = CoachRouteTestLoader()
+                    let store = try makeCoachStore("consent-no-owner-control", onDevice: fake, loader: loader,
+                                                    recorder: RecordingAnalytics(), keychain: HostInMemoryKeychain(), consent: false)
+                    store.scheduleBookingTestClearOwner()
+                    do {
+                        _ = try await store.sendCoachTurn(history: [user("Hi there")], sourceIsInsightPrefill: false)
+                        expect(false, "R1 control: no owner still throws")
+                    } catch {
+                        expect((error as? NativeCoachTransportError) == .signInRequired, "R1 control: no owner at turn start -> signInRequired (got \(error))")
+                    }
+                    expect(loader.hosts.isEmpty, "R1 control: zero backend requests")
+                }
+
+                // R2 (spec C4): declining the coach fallback's ask un-sticks the
+                // conversation so the next simple question tries on-device again;
+                // Allow keeps it sticky (retry goes straight to the backend).
+                do {
+                    let fake = CoachFakeOnDevice()
+                    let loader = CoachRouteTestLoader()
+                    let store = try makeCoachStore("consent-decline-unsticks", onDevice: fake, loader: loader,
+                                                    recorder: RecordingAnalytics(), keychain: HostInMemoryKeychain(), consent: false)
+                    let history = [user("Hi there")]
+                    fake.error = NativeOnDeviceCoachError.doesNotFit
+                    do {
+                        _ = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                        expect(false, "R2: the fallback without consent throws")
+                    } catch {
+                        expect((error as? NativeCoachTransportError) == .consentRequired(.tradeReadyAI), "R2: consentRequired (got \(error))")
+                    }
+                    expect(store.coachConversationUsedBackend, "R2: sticky after consentRequired")
+                    store.declineAIConsent(.tradeReadyAI, surface: .coachFallback)
+                    expect(!store.coachConversationUsedBackend, "R2: Not now on the fallback ask resets the sticky flag")
+                    fake.error = nil
+                    let callsBefore = fake.calls
+                    let next = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false)
+                    expect(next.answeredBy == .onDevice && fake.calls == callsBefore + 1 && loader.hosts.isEmpty,
+                           "R2 decline(coachFallback): the next simple question routes on-device again, zero backend requests")
+                    // Only the fallback surface resets it.
+                    fake.error = NativeOnDeviceCoachError.doesNotFit
+                    do { _ = try await store.sendCoachTurn(history: history, sourceIsInsightPrefill: false) } catch {}
+                    expect(store.coachConversationUsedBackend, "R2: sticky again after a second consentRequired")
+                    store.declineAIConsent(.tradeReadyAI, surface: .receipt)
+                    expect(store.coachConversationUsedBackend, "R2: declining another surface leaves the sticky flag")
+                }
+
                 // Signed out (no verified owner): a grant could never succeed,
                 // so nothing asks, and every path fails as it does today with
                 // zero requests — even with session bytes available.

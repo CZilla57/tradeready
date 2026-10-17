@@ -51,6 +51,7 @@ struct NativeExpenseEditor: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var showingLibrary = false
     @State private var showingCamera = false
+    @State private var capturedCameraData: Data?
     @State private var showingReceiptSource = false
     /// One alert slot: the modal form has both a validation guard and a write
     /// failure, and a single presentation avoids two `.alert` modifiers racing
@@ -179,10 +180,17 @@ struct NativeExpenseEditor: View {
             }
             .photosPicker(isPresented: $showingLibrary, selection: $pickerItem, matching: .images)
             .onChange(of: pickerItem) { _, item in importPickerItem(item) }
-            .sheet(isPresented: $showingCamera) {
+            .sheet(isPresented: $showingCamera, onDismiss: {
+                // Attach (and so possibly present the consent sheet) only once
+                // the camera sheet has finished dismissing; a second sheet
+                // presented in the same pass can be dropped by SwiftUI.
+                guard let data = capturedCameraData else { return }
+                capturedCameraData = nil
+                attachReceipt(sourceData: data)
+            }) {
                 NativeJobCamera { data, _, _ in
+                    capturedCameraData = data
                     showingCamera = false
-                    attachReceipt(sourceData: data)
                 }
                 .ignoresSafeArea()
             }
