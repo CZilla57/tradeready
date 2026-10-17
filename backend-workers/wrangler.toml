@@ -12,6 +12,11 @@
 #     at least 32 random bytes, e.g. `openssl rand -base64 48`; without it, or
 #     shorter than 44 characters, /v1 answers 503 not_configured and key
 #     create/rotate answer 503 unavailable. Changing it invalidates every key)
+#   APNS_KEY_P8, APNS_KEY_ID, APNS_TEAM_ID (G1 native remote push, Phase 12
+#     plan §3 12.00b.4: the .p8 text, its 10-character Key ID and the Team ID;
+#     lib/apns.js. Without them owner alerts to the native app's APNs token are
+#     skipped and logged, and the email still goes out. Optional var APNS_TOPIC
+#     overrides the bundle id. Owner steps: docs/native-remote-push-owner-checklist.md)
 # Local dev reads .dev.vars (gitignored) — see .dev.vars.example.
 
 name = "tradeready-backend"

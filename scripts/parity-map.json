@@ -882,7 +882,8 @@
  "Platform and operations/Notifications": {
   "phase": 10,
   "runners": [
-   "notification-coordinator"
+   "notification-coordinator",
+   "remote-push"
   ],
   "oracles": [
    "notifications"

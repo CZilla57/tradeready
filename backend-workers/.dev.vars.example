@@ -35,3 +35,10 @@ API_KEY_TAG_SECRET=placeholder-local-api-key-tag-secret-0123456789abcd
 # ESIGN_SEAL_PRIVATE_KEY=<base64 PKCS#8 DER, or the PEM body>
 # ESIGN_SEAL_KEY_ID=dev
 # ESIGN_SEAL_PUBLIC_KEYS={"dev":"<base64 raw 32-byte public key>"}
+
+# G1 native push (lib/apns.js). Unset = APNs pushes are skipped and logged; email
+# still goes out. Never paste the production key into a shared file.
+# APNS_KEY_P8=<the .p8 file's text, or its bare base64 DER>
+# APNS_KEY_ID=ABC123DEFG
+# APNS_TEAM_ID=TEAM456XYZ
+# APNS_TOPIC=com.gettradereadyapp.tradeready

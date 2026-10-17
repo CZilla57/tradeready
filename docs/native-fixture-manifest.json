@@ -171,7 +171,7 @@
   },
   "appointment-notification": {
    "script": "native/run-appointment-notification-tests.sh",
-   "scriptSha256": "6e1a7f91728a9a9ba0732f8d621d1b42061a673a26213509c3892aa3618efe3d",
+   "scriptSha256": "be6604e673aedcb63d8ecbdc5bdddb1baa33694e42ecc00c6c83c5b229026a4e",
    "testSources": [
     {
      "path": "native/AppointmentNotificationTests",
@@ -705,7 +705,7 @@
   },
   "estimate-follow-up-notification": {
    "script": "native/run-estimate-follow-up-notification-tests.sh",
-   "scriptSha256": "e88186c56ed3a90a24e8b3e643d9d1c2a48a75b8a0e02685b62a8256edaffd59",
+   "scriptSha256": "4bca15b3f19ab326a28e30ed11be41532e8b9d5cbb2156f825e264aea4b34527",
    "testSources": [
     {
      "path": "native/EstimateFollowUpNotificationTests",
@@ -1219,7 +1219,7 @@
   },
   "notification-coordinator": {
    "script": "native/run-notification-coordinator-tests.sh",
-   "scriptSha256": "87173594776a1b9bf63a10b1813c9251e61eae92e19229cb410eb57af6b11273",
+   "scriptSha256": "fdb07807040dfd645d3c8add3b6273523e5c462161163368ee2d3dc155007cab",
    "testSources": [
     {
      "path": "native/NotificationCoordinatorTests",
@@ -1230,7 +1230,7 @@
   },
   "notification-permission": {
    "script": "native/run-notification-permission-tests.sh",
-   "scriptSha256": "cf2559c83426d6efb5e89551003fdda5629fb1d3abe22ff98fee75d3cfa59884",
+   "scriptSha256": "a2aff5e0ec94f7e6ffe6fe34a838f94760463940913848e0028578d3fac389d9",
    "testSources": [
     {
      "path": "native/NotificationPermissionTests",
@@ -1313,7 +1313,7 @@
   },
   "phase10-qualification": {
    "script": "native/run-phase10-qualification-tests.sh",
-   "scriptSha256": "9e8523d4561f6a02ba8fcee26eb73fef203d75abd48e5318af9849679f72c57c",
+   "scriptSha256": "0a9e87bde76702e05589bda2fd86c3d6b5a0aca77c4fc8e7f5188182ff6badb3",
    "testSources": [
     {
      "path": "native/Phase10QualificationTests",
@@ -1328,7 +1328,7 @@
    "testSources": [
     {
      "path": "native/Phase11QualificationTests",
-     "sha256": "1a276b661eccc7ce4674849f75040c6c60739c1e558c703e3ba5efeb6d0897e3"
+     "sha256": "e4a19a44a02a4dc7dc23d4ebab9ca04832fba5691529d64e261fb91fd7cc1aff"
     }
    ],
    "fixtures": []
@@ -1572,6 +1572,17 @@
    ],
    "fixtures": []
   },
+  "remote-push": {
+   "script": "native/run-remote-push-tests.sh",
+   "scriptSha256": "47c4d79c151a34b4be20c87fcde55e0dfb250ad119d46daa27f9cd510baa342e",
+   "testSources": [
+    {
+     "path": "native/RemotePushTests",
+     "sha256": "316b372ec9e51780b692e0d2a784b495842ee5835426ce0d29bedb2df8d51963"
+    }
+   ],
+   "fixtures": []
+  },
   "repository": {
    "script": "native/run-repository-tests.sh",
    "scriptSha256": "bc81cb7eb6e9111c460819eef0c716a5981ef7ef9309a0eaad9a1fc984bdc033",
@@ -1585,7 +1596,7 @@
   },
   "review-request": {
    "script": "native/run-review-request-tests.sh",
-   "scriptSha256": "07a212b87e93aada5d8f3e41d218d74da2bb8c6d8f0b6f960fe63e3c3b939ab0",
+   "scriptSha256": "226a7a48872376fff6a01d7f07af82090839185eba4c4f957dff0f01abf4fc2f",
    "testSources": [
     {
      "path": "native/ReviewRequestTests",
@@ -3926,7 +3937,8 @@
   "Platform and operations/Notifications": {
    "phase": 10,
    "runners": [
-    "notification-coordinator"
+    "notification-coordinator",
+    "remote-push"
    ],
    "oracles": [
     "notifications"

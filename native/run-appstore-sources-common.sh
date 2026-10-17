@@ -143,6 +143,7 @@ $ROOT_DIR/native/TradeReadyNative/NativeInvoicePDF.swift
 $ROOT_DIR/native/TradeReadyNative/NativeEstimateDelivery.swift
 $ROOT_DIR/native/TradeReadyNative/NativeEstimateFollowUp.swift
 $ROOT_DIR/native/TradeReadyNative/NativeEstimateFollowUpNotifications.swift
+$ROOT_DIR/native/TradeReadyNative/NativeRemotePush.swift
 $ROOT_DIR/native/TradeReadyNative/NativeNotificationCategories.swift
 $ROOT_DIR/native/TradeReadyNative/NativeAppointmentNotifications.swift
 $ROOT_DIR/native/TradeReadyNative/NativeChangeOrders.swift
@@ -192,6 +193,7 @@ $ROOT_DIR/native/TradeReadyNative/NativeAppGroupInbox.swift
 $ROOT_DIR/native/TradeReadyNative/Widgets/Shared/WidgetActionFieldRules.swift
 $ROOT_DIR/native/TradeReadyNative/NativeWidgetOwnerGate.swift
 $ROOT_DIR/native/TradeReadyNative/NativeDeepLinkRouting.swift
+$ROOT_DIR/native/TradeReadyNative/NativeRemotePushRouting.swift
 $ROOT_DIR/native/TradeReadyNative/NativeWidgetActionReplay.swift
 $ROOT_DIR/native/TradeReadyNative/BuildEnvironment.swift
 $ROOT_DIR/native/TradeReadyNative/Domain/NativeServiceHistory.swift

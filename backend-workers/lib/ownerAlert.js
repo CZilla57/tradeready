@@ -1,6 +1,6 @@
 // Owner alerts for payments (Phase 24 spec §4.7): an email to the owner's
-// auth address (Supabase admin API) plus an Expo push to settings.pushToken,
-// following lib/booking/notifyOwner.js without touching that file.
+// auth address (Supabase admin API) plus a push to settings.pushToken through
+// the shared sender (./ownerPush.js: APNs for the native app, Expo for RN).
 // Fire-and-forget by contract: every failure is logged and swallowed — a lost
 // alert must never fail a charge, a webhook or a customer's request.
 //
@@ -8,6 +8,7 @@
 // lib/autopay/emails.js; `data` rides on the push for in-app routing.
 
 const { buildOwnerAlertEmail } = require('./autopay/emails.js');
+const { sendOwnerPush } = require('./ownerPush.js');
 
 async function fetchOwnerEmail(env, userId) {
   const res = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
@@ -21,7 +22,6 @@ async function fetchOwnerEmail(env, userId) {
 // → { emailed: boolean, pushed: boolean }
 async function alertOwner(env, { userId, settings, alert, data = {} }) {
   let emailed = false;
-  let pushed = false;
   try {
     const to = await fetchOwnerEmail(env, userId);
     const email = to ? buildOwnerAlertEmail({ to, subject: alert.subject, text: alert.text }) : null;
@@ -38,20 +38,12 @@ async function alertOwner(env, { userId, settings, alert, data = {} }) {
     console.error('[owner-alert] email failed:', err.message);
   }
 
-  try {
-    const token = settings && settings.pushToken && settings.pushToken.token;
-    if (token) {
-      const r = await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: token, title: alert.pushTitle, body: String(alert.pushBody || '').slice(0, 178), data: { type: 'autopay', ...data } }),
-      });
-      if (!r.ok) throw new Error(`Expo push ${r.status}: ${await r.text()}`);
-      pushed = true;
-    }
-  } catch (err) {
-    console.error('[owner-alert] push failed:', err.message);
-  }
+  const pushed = await sendOwnerPush(
+    env,
+    { userId, pushToken: settings && settings.pushToken },
+    { title: alert.pushTitle, body: String(alert.pushBody || '').slice(0, 178), data: { type: 'autopay', ...data } },
+    'owner-alert'
+  );
   return { emailed, pushed };
 }
 

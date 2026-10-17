@@ -1,12 +1,14 @@
 // Owner alerts for a new booking request: email always (Resend, same
-// transport as the reminder cron), push when the settings blob carries an
-// Expo push token (registered by utils/pushToken.ts; absent until the binary
-// has the push entitlement — spec §7). Fire-and-forget by contract: every
-// failure is logged and swallowed; a lost alert must never fail the
-// customer's submission.
+// transport as the reminder cron), push when the settings blob carries a push
+// token: the native app's APNs token or the RN app's Expo token, both sent by
+// ../ownerPush.js (G1, Phase 12 plan §3 12.00b.4). Fire-and-forget by
+// contract: every failure is logged and swallowed; a lost alert must never
+// fail the customer's submission.
 //
 // Workers port of backend/lib/booking/notifyOwner.js: env vars arrive as the
 // `env` parameter (Workers bindings) instead of module-level process.env reads.
+
+const { sendOwnerPush } = require('../ownerPush.js');
 
 const SENDER = 'TradeReady <leads@gettradereadyapp.com>';
 
@@ -107,27 +109,19 @@ async function notifyOwner(env, { userId, settingsData, request }) {
     console.error('[booking/notify] email failed:', err.message);
   }
 
-  try {
-    const token = settingsData && settingsData.pushToken && settingsData.pushToken.token;
-    if (token) {
-      const r = await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: token,
-          title: request.kind === 'booked' ? 'New booked appointment' : 'New quote request',
-          body:
-            request.kind === 'booked' && request.slot
-              ? `${request.name} — ${request.slot.date} at ${request.slot.start}`
-              : `${request.name} — ${String(request.details || '').slice(0, 120)}`,
-          data: { type: 'booking_request' },
-        }),
-      });
-      if (!r.ok) throw new Error(`Expo push ${r.status}: ${await r.text()}`);
-    }
-  } catch (err) {
-    console.error('[booking/notify] push failed:', err.message);
-  }
+  await sendOwnerPush(
+    env,
+    { userId, pushToken: settingsData && settingsData.pushToken },
+    {
+      title: request.kind === 'booked' ? 'New booked appointment' : 'New quote request',
+      body:
+        request.kind === 'booked' && request.slot
+          ? `${request.name} — ${request.slot.date} at ${request.slot.start}`
+          : `${request.name} — ${String(request.details || '').slice(0, 120)}`,
+      data: { type: 'booking_request' },
+    },
+    'booking/notify'
+  );
 }
 
 const UPDATE_TITLES = {
@@ -175,25 +169,17 @@ async function notifyOwnerUpdate(env, { userId, settingsData, request, event, no
     console.error('[booking/notify-update] email failed:', err.message);
   }
 
-  try {
-    const token = settingsData && settingsData.pushToken && settingsData.pushToken.token;
-    if (token) {
-      const r = await fetch('https://exp.host/--/api/v2/push/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: token,
-          title,
-          body: `${request.name}${when ? ` — ${when}` : ''}`,
-          // Booking rows carry convertedJobId; estimate/portal rows carry jobRef.
-          data: { type: 'booking_update', jobId: request.convertedJobId || request.jobRef },
-        }),
-      });
-      if (!r.ok) throw new Error(`Expo push ${r.status}: ${await r.text()}`);
-    }
-  } catch (err) {
-    console.error('[booking/notify-update] push failed:', err.message);
-  }
+  await sendOwnerPush(
+    env,
+    { userId, pushToken: settingsData && settingsData.pushToken },
+    {
+      title,
+      body: `${request.name}${when ? ` — ${when}` : ''}`,
+      // Booking rows carry convertedJobId; estimate/portal rows carry jobRef.
+      data: { type: 'booking_update', jobId: request.convertedJobId || request.jobRef },
+    },
+    'booking/notify-update'
+  );
 }
 
 module.exports = { buildBookingEmail, notifyOwner, notifyOwnerUpdate };

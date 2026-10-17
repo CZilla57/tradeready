@@ -365,7 +365,7 @@ in the same task, but they do not block Stage A on their own.
 4. Pass the Phase 11 accessibility scanners, update the parity row "Tax set-aside",
    and add a device row to 12.03.
 
-**12.00b.4 — G1 native remote push (only if D1 is "build"). Not built: D1 was answered "dated waiver" on 2026-09-25 (§1.3). Kept as the spec for the release that builds it.**
+**12.00b.4 — G1 native remote push (only if D1 is "build"). Not built for 2.0: D1 was answered "dated waiver" on 2026-09-25 (§1.3). Built 2026-10-17 for the next release, host evidence only, with step 2's alternative (a direct APNs sender in the Worker: `backend-workers/lib/apns.js`, `backend-workers/lib/ownerPush.js`); evidence `native/run-remote-push-tests.sh` and `backend-workers/tests/ownerPush.test.cjs`; step 5 is the owner's (`docs/native-remote-push-owner-checklist.md`, `scripts/push-setup-wizard.sh`); step 6's device rows are P12-B4-1 to P12-B4-4 (evidence index §23), pending.**
 
 1. Register for remote notifications only when notification permission is already
    granted. RN never prompts for push; the invoice-reminder flow owns the ask.
@@ -774,7 +774,7 @@ deferred device/staging/TestFlight evidence from Phases 2–11 is collected here
 | Task | Requirement IDs | Status | Depends on | Deliverable |
 |---|---|---|---|---|
 | 12.00 | all (gates) | Pending | 11.12 (definitions); D1, D2, D5 | Cutover charter + provisional thresholds + RACI + rollback data decision + defect list (§7) + G6/OI-3 policy |
-| 12.00b | E1, SB2; G2 parity | Approved 2026-09-25 (§1.3) | D1–D3 answered; 12.00 defect list | I2 fix + §7 S1/S2 code fixes + G2 editor (G1 waived) |
+| 12.00b | E1, SB2; G2 parity | Approved 2026-09-25 (§1.3) | D1–D3 answered; 12.00 defect list | I2 fix + §7 S1/S2 code fixes + G2 editor (G1 waived for 2.0; 12.00b.4 built 2026-10-17, host evidence only, device rows P12-B4-1 to P12-B4-4 pending) |
 | 12.01 | SC2, SC4 | Pending | 12.00, 11.x; SIGN-1, VER-1, OI-1 | Release config + store-readiness + review notes |
 | 12.02 | E2 | Pending | 12.00, 11.07-11.12 | Monitoring/metrics/support |
 | 12.03 | enables SA2/SA3, E1-E3 | Pending | phase runsheets (parallel with 12.00); D4 | Deferred-evidence index incl. Phase 5/6/8 rows + §7 device items |

@@ -512,3 +512,196 @@ struct NativeSupabaseMutationPushService {
         return encoder
     }()
 }
+
+// MARK: - G1 sign-out token release (checklist §4 risk 3)
+
+/// Checklist §4 risk 3: an explicit sign-out removes this device's token from
+/// the owner's server settings while the session still works, so the old
+/// account's alerts stop reaching the phone. It edits the server's own row
+/// (a read, then a PATCH guarded on the `updated_at` it read), never the local
+/// settings: a sign-out that discards unsynced changes must not upload them.
+/// Only `pushToken` changes, and only when it names this device's token. An
+/// offline sign-out cannot run it; the Worker's newest-claim rule covers the
+/// next account that signs in on the device.
+struct NativeRemotePushTokenRelease {
+    enum Outcome: Equatable {
+        case cleared
+        /// The server's settings do not name this device's token.
+        case notNamed
+        /// 401/403: the caller refreshes the session and tries once more.
+        case authRejected
+        /// A bounded stage code; no URL, id or token.
+        case failed(String)
+    }
+
+    private struct StoredSession: Decodable {
+        let accessToken: String
+        enum CodingKeys: String, CodingKey { case accessToken = "access_token" }
+    }
+
+    private struct Row: Decodable {
+        let data: Canonical.JSONValue
+        let updatedAt: String
+        enum CodingKeys: String, CodingKey {
+            case data
+            case updatedAt = "updated_at"
+        }
+    }
+
+    private enum Step {
+        case row(Row)
+        case noRow
+        case applied
+        case movedOn
+        case stop(Outcome)
+    }
+
+    let supabaseURL: URL
+    let publishableKey: String
+    let allowsWrites: Bool
+    let loader: any NativeMutationPushHTTPLoading
+    /// Sign-out waits on this, so it stays short.
+    var timeout: TimeInterval = 10
+
+    init(
+        supabaseURL: URL,
+        publishableKey: String,
+        allowsWrites: Bool,
+        loader: any NativeMutationPushHTTPLoading = URLSession.shared
+    ) {
+        self.supabaseURL = supabaseURL
+        self.publishableKey = publishableKey
+        self.allowsWrites = allowsWrites
+        self.loader = loader
+    }
+
+    func release(token: String, subject: String, sessionBytes: Data) async -> Outcome {
+        guard allowsWrites else { return .failed("writes-blocked") }
+        guard supabaseURL.scheme?.lowercased() == "https", supabaseURL.host != nil,
+              !publishableKey.isEmpty, !subject.isEmpty, !token.isEmpty
+        else { return .failed("configuration") }
+        guard let session = try? JSONDecoder().decode(StoredSession.self, from: sessionBytes),
+              !session.accessToken.isEmpty
+        else { return .failed("session") }
+
+        // A write between the read and the PATCH moves `updated_at`, and the
+        // PATCH then matches nothing: read once more and retry.
+        for _ in 0..<2 {
+            let row: Row
+            switch await read(subject: subject, accessToken: session.accessToken) {
+            case let .row(found): row = found
+            case .noRow: return .notNamed
+            case let .stop(outcome): return outcome
+            default: return .failed("read")
+            }
+            guard case var .object(fields) = row.data, Self.names(fields["pushToken"], token: token) else {
+                return .notNamed
+            }
+            fields.removeValue(forKey: "pushToken")
+            switch await write(
+                data: .object(fields), since: row.updatedAt, subject: subject, accessToken: session.accessToken
+            ) {
+            case .applied: return .cleared
+            case .movedOn: continue
+            case let .stop(outcome): return outcome
+            default: return .failed("write")
+            }
+        }
+        return .failed("moved")
+    }
+
+    static func names(_ value: Canonical.JSONValue?, token: String) -> Bool {
+        guard case let .object(fields)? = value, case let .string(saved)? = fields["token"] else { return false }
+        return saved.trimmingCharacters(in: .whitespacesAndNewlines) == token
+    }
+
+    private func read(subject: String, accessToken: String) async -> Step {
+        guard var components = URLComponents(
+            url: supabaseURL.appending(path: "rest/v1/settings"), resolvingAgainstBaseURL: false
+        ) else { return .stop(.failed("configuration")) }
+        components.queryItems = [
+            URLQueryItem(name: "user_id", value: "eq.\(subject)"),
+            URLQueryItem(name: "select", value: "data,updated_at")
+        ]
+        guard let url = components.url else { return .stop(.failed("configuration")) }
+        var request = request(url: url, accessToken: accessToken)
+        request.httpMethod = "GET"
+        let rows: [Row]
+        switch await send(request, stage: "read") {
+        case let .success(data):
+            guard let decoded = try? JSONDecoder().decode([Row].self, from: data) else {
+                return .stop(.failed("read-body"))
+            }
+            rows = decoded
+        case let .failure(outcome):
+            return .stop(outcome)
+        }
+        return rows.first.map(Step.row) ?? .noRow
+    }
+
+    private func write(
+        data: Canonical.JSONValue, since: String, subject: String, accessToken: String
+    ) async -> Step {
+        guard !since.isEmpty,
+              let encodedSince = since.addingPercentEncoding(withAllowedCharacters: Self.queryValueAllowed),
+              var components = URLComponents(
+                  url: supabaseURL.appending(path: "rest/v1/settings"), resolvingAgainstBaseURL: false
+              )
+        else { return .stop(.failed("write-guard")) }
+        components.queryItems = [
+            URLQueryItem(name: "user_id", value: "eq.\(subject)"),
+            URLQueryItem(name: "select", value: "user_id")
+        ]
+        // As the guarded upsert (`NativeSupabaseMutationPushService`): a raw
+        // `+00:00` timestamp, percent-encoded so the server never reads a space.
+        components.percentEncodedQuery = (components.percentEncodedQuery ?? "") + "&updated_at=lte.\(encodedSince)"
+        guard let url = components.url,
+              let body = try? JSONEncoder().encode(Canonical.JSONValue.object(["data": data]))
+        else { return .stop(.failed("write-guard")) }
+        var request = request(url: url, accessToken: accessToken)
+        request.httpMethod = "PATCH"
+        request.setValue("return=representation", forHTTPHeaderField: "Prefer")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        switch await send(request, stage: "write") {
+        case let .success(data):
+            guard let rows = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
+                return .stop(.failed("write-body"))
+            }
+            return rows.isEmpty ? .movedOn : .applied
+        case let .failure(outcome):
+            return .stop(outcome)
+        }
+    }
+
+    private func request(url: URL, accessToken: String) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.setValue(publishableKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    private enum Sent {
+        case success(Data)
+        case failure(Outcome)
+    }
+
+    private func send(_ request: URLRequest, stage: String) async -> Sent {
+        do {
+            let (data, response) = try await loader.data(for: request)
+            guard let status = (response as? HTTPURLResponse)?.statusCode else { return .failure(.failed("\(stage)-response")) }
+            if status == 401 || status == 403 { return .failure(.authRejected) }
+            guard (200..<300).contains(status) else { return .failure(.failed("\(stage)-\(status)")) }
+            return .success(data)
+        } catch {
+            return .failure(.failed("network"))
+        }
+    }
+
+    private static let queryValueAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=#")
+        return allowed
+    }()
+}

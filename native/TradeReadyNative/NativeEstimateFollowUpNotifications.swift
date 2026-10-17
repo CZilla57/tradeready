@@ -477,6 +477,18 @@ final class NativeEstimateFollowUpNotificationCoordinator: NSObject, ObservableO
     /// re-request indefinitely.
     private let wasReminderPromptShown: @MainActor () -> Bool
     private let markReminderPromptShown: @MainActor () -> Void
+    /// G1 (plan §3 12.00b.4): asks the OS for this device's APNs token. Called
+    /// on a pass that found an exact signed-in workspace and permission
+    /// already granted; never prompts (RN `utils/pushToken.ts`).
+    private let registerForRemotePush: (@MainActor () -> Void)?
+    /// G1: taps on owner-alert pushes from the Worker (`booking_request`,
+    /// `booking_update`, `autopay`). The store applies its gates.
+    private let openRemotePushRoute: (@MainActor (NativeRemotePushRoute) -> Void)?
+    /// G1: the owner this process last registered for. `synchronize()` runs
+    /// after every sync pass, so registration happens once per owner per
+    /// launch (Apple: register at every launch), and again after a pass that
+    /// saw permission withdrawn or no owner.
+    private var remotePushRegisteredBinding: String?
     /// The exact workspace binding the pending soft-ask was raised for.
     /// Cleared (along with `pendingInvoiceReminderPrompt`) the moment a
     /// `synchronize()` pass observes a different (or absent) binding — i.e.
@@ -538,7 +550,9 @@ final class NativeEstimateFollowUpNotificationCoordinator: NSObject, ObservableO
         openFollowUp: @escaping @MainActor (String) -> Void,
         openOwnedRoute: (@MainActor (NativeNotificationRoute) -> Void)? = nil,
         wasReminderPromptShown: @escaping @MainActor () -> Bool = { true },
-        markReminderPromptShown: @escaping @MainActor () -> Void = {}
+        markReminderPromptShown: @escaping @MainActor () -> Void = {},
+        registerForRemotePush: (@MainActor () -> Void)? = nil,
+        openRemotePushRoute: (@MainActor (NativeRemotePushRoute) -> Void)? = nil
     ) {
         self.center = center
         self.exactWorkspaceBinding = exactWorkspaceBinding
@@ -549,6 +563,8 @@ final class NativeEstimateFollowUpNotificationCoordinator: NSObject, ObservableO
         self.openOwnedRoute = openOwnedRoute
         self.wasReminderPromptShown = wasReminderPromptShown
         self.markReminderPromptShown = markReminderPromptShown
+        self.registerForRemotePush = registerForRemotePush
+        self.openRemotePushRoute = openRemotePushRoute
         super.init()
         center.install(delegate: self)
     }
@@ -668,6 +684,11 @@ final class NativeEstimateFollowUpNotificationCoordinator: NSObject, ObservableO
     ) {
         let data = response.notification.request.content.userInfo
         guard let route = NativeNotificationRoute.decode(userInfo: data) else {
+            // G1: not a local notification this app schedules; an owner-alert
+            // push from the Worker, or nothing this app routes.
+            if let pushRoute = NativeRemotePushRoute.decode(userInfo: data) {
+                Task { @MainActor [weak self] in self?.openRemotePushRoute?(pushRoute) }
+            }
             completionHandler()
             return
         }
@@ -723,8 +744,16 @@ final class NativeEstimateFollowUpNotificationCoordinator: NSObject, ObservableO
               exactWorkspaceBinding() == expectedBinding,
               permissionState == .authorized
         else {
+            remotePushRegisteredBinding = nil
             if exactWorkspaceBinding() != expectedBinding { needsResynchronization = true }
             return
+        }
+
+        // G1: permission is granted and the owner is exact. The token arrives
+        // later through the app delegate; the store saves it only on change.
+        if remotePushRegisteredBinding != expectedBinding, let registerForRemotePush {
+            remotePushRegisteredBinding = expectedBinding
+            registerForRemotePush()
         }
 
         let otherCount = pending.count - ownedIDs.count

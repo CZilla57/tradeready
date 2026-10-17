@@ -289,6 +289,10 @@ final class AppStore: ObservableObject {
     /// matching RN's `useState(todayString)` behavior exactly.
     @Published var todaySelectedDate: String = NativeTodayBriefing.todayDateString(now: Date())
     @Published var deepLinkedJobID: String?
+    /// G1 (plan §3 12.00b.4): one-shot request to show the Jobs list itself
+    /// (RN `navigate("Jobs", { screen: "JobList" })`), popping any open job.
+    /// `JobsView` consumes it, the same pattern as `deepLinkedJobID`.
+    @Published var pendingJobListRoute = false
     @Published var deepLinkedCustomerID: String?
     @Published var deepLinkedInvoiceID: String?
     /// One-shot request to open the payment outreach sheet for an invoice
@@ -599,6 +603,26 @@ final class AppStore: ObservableObject {
     /// the auth/onboarding/subscription gate (newest wins). Read-only outside
     /// the store so host tests can observe parking.
     private(set) var parkedDeepLink: NativeDeepLinkCandidate?
+    /// G1: an owner-alert push tapped before the gate opened (a cold launch
+    /// signs in after the tap arrives). Held, discarded and flushed exactly
+    /// like `parkedDeepLink`.
+    private(set) var parkedRemotePushRoute: NativeRemotePushRoute?
+    /// G1: this device's APNs token, from `NativeRemotePushTokenRelay`.
+    private var remotePushDeviceToken: NativeRemotePushDeviceToken?
+    /// G1: the owner and token last checked against `settings.pushToken` in
+    /// this process. RN saves once per launch or sign-in, only on change; a
+    /// later activation with the same token and owner writes nothing, so two
+    /// of the owner's devices do not overwrite each other on every activation.
+    /// The account-boundary generation is part of it, so signing back in
+    /// after a sign-out checks again (the sign-out may have removed the token).
+    private var remotePushTokenCheckedKey: String?
+    /// Checklist §4 risk 3: the device-level record of which owner this device
+    /// last stamped its token for (`NativeRemotePushClaimStore`). Settable so
+    /// host tests use a private defaults suite.
+    var remotePushClaimStore = NativeRemotePushClaimStore()
+    /// Checklist §4 risk 3 test seam: the sign-out release's transport. Nil
+    /// builds the Supabase one from `BuildEnvironment`.
+    var remotePushTokenReleaseService: NativeRemotePushTokenRelease?
     /// Fix round 1 (I1): an owner (O) was active at some gate since the last
     /// closed-gate boundary. Only leaving such a session discards a parked
     /// route; the launch resolution `.loading` → `.signedOut` does not.
@@ -5769,6 +5793,7 @@ final class AppStore: ObservableObject {
     /// §6.2 step 4: the app backgrounded before the gate opened.
     func discardParkedDeepLink() {
         parkedDeepLink = nil
+        parkedRemotePushRoute = nil
     }
 
     func dismissDeepLinkUnavailableNotice() {
@@ -5844,8 +5869,12 @@ final class AppStore: ObservableObject {
             ownerWasActive: deepLinkOwnerWasActive
         ) {
             parkedDeepLink = nil
+            parkedRemotePushRoute = nil
             deepLinkUnavailableNotice = nil
         }
+        // G1: a push tapped while signed out is dropped (RN ignores a tap
+        // with no session), even when no owner was active yet.
+        if phase == .closed { parkedRemotePushRoute = nil }
         if phase == .closed, gateChanged {
             // The boundary is consumed; a later closed gate needs a new owner.
             deepLinkOwnerWasActive = false
@@ -5854,6 +5883,7 @@ final class AppStore: ObservableObject {
         }
         if phase == .signedIn, Self.deepLinkGatePhase(oldValue) != .signedIn {
             flushParkedDeepLink()
+            flushParkedRemotePushRoute()
         }
     }
 
@@ -5878,6 +5908,8 @@ final class AppStore: ObservableObject {
     /// (sign-out, deletion, scrub retry, use another account).
     private func clearDeepLinkRouteState() {
         parkedDeepLink = nil
+        parkedRemotePushRoute = nil
+        pendingJobListRoute = false
         deepLinkUnavailableNotice = nil
         deepLinkedJobID = nil
         deepLinkedCustomerID = nil
@@ -6653,6 +6685,9 @@ final class AppStore: ObservableObject {
         defer { widgetMirrorSuspendedForAccountBoundary = false }
 
         if revokeRemote {
+            // G1 (checklist §4 risk 3): while the session still works, take
+            // this device's token out of the owner's settings.
+            await releaseRemotePushTokenForSignOut()
             do {
                 let configured = try configuredAuthentication()
                 if let session = try secureSettingsStore.readSupabaseSession() {
@@ -7518,6 +7553,8 @@ final class AppStore: ObservableObject {
                 // Fix round 2 (G5): RN runs its Square token heal on every
                 // sign-in (`App.tsx`); gated like generation, after the gate.
                 scrubLegacySquareToken()
+                // G1: RN registers the push token in the same sign-in chain.
+                saveRemotePushTokenIfNeeded()
             } else {
                 beginInitialSyncGate(
                     outcome: outcome,
@@ -8366,6 +8403,7 @@ final class AppStore: ObservableObject {
     /// `.signedIn`, the owner tag, and the record.
     private func consumePendingDeepLinks(now: Date = Date()) {
         flushParkedDeepLink(now: now)
+        flushParkedRemotePushRoute()
         consumePendingOpenURLStash(now: now)
     }
 
@@ -8470,6 +8508,140 @@ final class AppStore: ObservableObject {
             deepLinkedInvoiceID = nil
             deepLinkedOutreachInvoiceID = nil
         }
+    }
+
+    // MARK: G1 remote push (plan §3 12.00b.4)
+
+    /// The app delegate's APNs token (through `NativeRemotePushTokenRelay`).
+    /// Kept for the process, because a later sign-in needs it again.
+    func receiveRemotePushDeviceToken(_ device: NativeRemotePushDeviceToken, now: Date = .now) {
+        remotePushDeviceToken = device
+        saveRemotePushTokenIfNeeded(now: now)
+    }
+
+    /// Port of RN `registerPushToken` (`utils/pushToken.ts`): writes this
+    /// device's token into the synced `settings.pushToken` only when it
+    /// changed, through the normal settings save (one upsert). Gated on the
+    /// exact owner (the Square-heal gate), so a token never lands in another
+    /// account's settings. Returns whether it wrote.
+    @discardableResult
+    func saveRemotePushTokenIfNeeded(now: Date = .now) -> Bool {
+        guard let device = remotePushDeviceToken,
+              let binding = derivedStatePublishBinding,
+              !persistenceWritesBlocked,
+              let current = snapshot.payload.settings
+        else { return false }
+        let key = "\(accountBoundaryGeneration)|\(binding)|\(device.token)|\(device.environment.rawValue)"
+        guard remotePushTokenCheckedKey != key else { return false }
+        // Checklist §4 risk 3: the settings may already name this token from
+        // an earlier stint of this owner on the device, while another account
+        // signed in here since then holds a newer stamp. When this device last
+        // stamped for someone else, stamp again so the Worker's newest-claim
+        // rule picks the owner signed in now.
+        let claim = NativeRemotePush.claimDigest(binding: binding, device: device)
+        guard !NativeRemotePush.isCurrent(current.pushToken, device: device)
+                || remotePushClaimStore.lastClaim != claim
+        else {
+            remotePushTokenCheckedKey = key
+            return false
+        }
+        var next = current
+        next.pushToken = NativeRemotePush.savedToken(for: device, now: now)
+        do {
+            try commitSettings(next)
+        } catch {
+            // Not marked checked: the next delivery or sign-in tries again.
+            print("TradeReadyRemotePush stage=save")
+            return false
+        }
+        remotePushTokenCheckedKey = key
+        remotePushClaimStore.lastClaim = claim
+        enqueueSettingsUpsert(next)
+        return true
+    }
+
+    /// Checklist §4 risk 3: run by an explicit sign-out before it revokes the
+    /// session. Removes this device's token from the signed-in owner's server
+    /// settings (`NativeRemotePushTokenRelease`) so that account's alerts,
+    /// which carry customer names, stop reaching this phone. Best effort: a
+    /// failure never blocks the sign-out, and the Worker's newest-claim rule
+    /// still covers the next account that signs in here. Nil when there is
+    /// nothing to do (no token this launch, or no session or configuration).
+    @discardableResult
+    func releaseRemotePushTokenForSignOut() async -> NativeRemotePushTokenRelease.Outcome? {
+        guard let device = remotePushDeviceToken,
+              let service = remotePushTokenReleaseService ?? Self.makeRemotePushTokenRelease(),
+              let credentials = currentSyncCredentials()
+        else { return nil }
+        var outcome = await service.release(
+            token: device.token, subject: credentials.subject, sessionBytes: credentials.sessionBytes
+        )
+        if outcome == .authRejected, await refreshSyncSession(),
+           let refreshed = currentSyncCredentials(), refreshed.subject == credentials.subject {
+            outcome = await service.release(
+                token: device.token, subject: refreshed.subject, sessionBytes: refreshed.sessionBytes
+            )
+        }
+        switch outcome {
+        case .cleared, .notNamed: break
+        case .authRejected: print("TradeReadyRemotePush stage=release-auth")
+        case let .failed(code): print("TradeReadyRemotePush stage=release-\(code)")
+        }
+        return outcome
+    }
+
+    private static func makeRemotePushTokenRelease() -> NativeRemotePushTokenRelease? {
+        guard let supabaseURL = BuildEnvironment.supabaseURL,
+              let publishableKey = BuildEnvironment.supabasePublishableKey
+        else { return nil }
+        return NativeRemotePushTokenRelease(
+            supabaseURL: supabaseURL,
+            publishableKey: publishableKey,
+            allowsWrites: BuildEnvironment.allowsSupabaseDataWrites
+        )
+    }
+
+    /// RN's push-tap listener (`App.tsx`): `booking_request` → the Jobs list;
+    /// `booking_update` → the job when `jobId` names one in this owner's data,
+    /// otherwise the Jobs list; `autopay` only opens the app. Gated like a deep
+    /// link: a closed gate drops the tap (RN ignores it with no session), a
+    /// pending gate parks it until sign-in completes.
+    func openRemotePushRoute(_ route: NativeRemotePushRoute) {
+        let decision = NativeRemotePushTapDecision.decide(
+            route,
+            phase: Self.deepLinkGatePhase(authenticationGateState),
+            hasExactWorkspace: hasExactSignedInWorkspace,
+            jobExists: { [snapshot] id in snapshot.payload.jobs?.contains(where: { $0.id == id }) == true }
+        )
+        if case .park = decision {
+            parkedRemotePushRoute = route
+            return
+        }
+        parkedRemotePushRoute = nil
+        guard decision != .discard else { return }
+        // RN `App.tsx` tracks each booking tap that navigates.
+        switch route {
+        case .bookingRequest: emitAnalytics(.bookingRequestOpened)
+        case .bookingUpdate: emitAnalytics(.bookingUpdateOpened)
+        case .autopay: break
+        }
+        switch decision {
+        case .openJobList:
+            selectedTab = .jobs
+            deepLinkedJobID = nil
+            pendingJobListRoute = true
+        case .openJob(let id):
+            pendingJobListRoute = false
+            routeToJob(id)
+        case .park, .discard, .none:
+            break
+        }
+    }
+
+    private func flushParkedRemotePushRoute() {
+        guard let parked = parkedRemotePushRoute else { return }
+        parkedRemotePushRoute = nil
+        openRemotePushRoute(parked)
     }
 
     /// Consumes a pending outreach deep link for the given invoice. Returns

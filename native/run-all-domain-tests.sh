@@ -91,6 +91,8 @@ sh "$ROOT_DIR/native/run-customer-contact-action-tests.sh"
 "$ROOT_DIR/native/run-job-timer-widget-tests.sh"
 sh "$ROOT_DIR/native/run-widget-owner-gating-tests.sh"
 sh "$ROOT_DIR/native/run-deep-link-routing-tests.sh"
+# G1 (Phase 12 12.00b.4): native remote push token save and tap routing.
+sh "$ROOT_DIR/native/run-remote-push-tests.sh"
 sh "$ROOT_DIR/native/run-analytics-transport-tests.sh"
 sh "$ROOT_DIR/native/run-analytics-event-tests.sh"
 sh "$ROOT_DIR/native/run-error-redaction-tests.sh"

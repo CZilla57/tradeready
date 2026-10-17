@@ -458,7 +458,11 @@ scheduled against Phase 12 rather than blocking Phases 2–3.
   cutover-blocking parity gaps are owned by Phase 12.00 (see Phase 12 below): no
   native remote push notifications (G1) and no native tax-settings screen (G2).
   G2 is built in Phase 12 12.00b.3 (`763eeec`), host evidence only; device rows
-  P12-B3-1/2. Carried to Phase 12 as owned items: the RN AsyncStorage source-file retention policy
+  P12-B3-1/2. G1 (waived for the 2.0 release, charter §5.1) is built in Phase 12
+  12.00b.4 (2026-10-17), host evidence only: native APNs registration and tap routing,
+  and a direct APNs sender in the Worker; device rows P12-B4-1 to P12-B4-4 are pending,
+  and push stays off until the owner's setup in
+  [native-remote-push-owner-checklist.md](native-remote-push-owner-checklist.md). Carried to Phase 12 as owned items: the RN AsyncStorage source-file retention policy
   (G6, 12.00), the first-party data in the privacy labels (12.01), the Sentry
   `tradeready-ios` project (12.01/12.02) and the 429 push policy (12.00/12.02). Of the
   five known code issues sent to the final review (runsheet OI-4), four are fixed; the
@@ -1132,7 +1136,13 @@ given a dated waiver by Phase 12.00; neither may be silently dropped.
   `booking_request_opened` and `booking_update_opened`; natively neither alert nor
   event exists. Build native remote push (a device token the backend's sender accepts —
   RN registers an Expo push token in `utils/pushToken.ts` — plus tap routing) or
-  record a dated waiver.
+  record a dated waiver. **Waived for 2.0 (charter §5.1); built in Phase 12 12.00b.4
+  (2026-10-17), host evidence only.** The app saves its raw APNs token
+  (`kind: "apns"`) into `settings.pushToken`, and the Worker sends those to APNs
+  directly (`backend-workers/lib/apns.js`), keeping Expo for RN tokens. Device rows
+  P12-B4-1 to P12-B4-4 are pending; the owner steps (push capability,
+  `aps-environment`, APNs key, Worker secrets, deploy) are in
+  [native-remote-push-owner-checklist.md](native-remote-push-owner-checklist.md).
 - **Tax settings screen (G2).** Native has the tax-settings domain and
   `AppStore.commitTaxSettings`, but no screen calls it, so the income-tax rate and
   vehicle method cannot be set and `tax_settings_saved` is never emitted. Build the

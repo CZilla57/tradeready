@@ -56,6 +56,7 @@ swiftc \
   "$ROOT_DIR/native/TradeReadyNative/Domain/NativeSetupChecklist.swift" \
   "$ROOT_DIR/native/TradeReadyNative/NativeSetupChecklistStore.swift" \
   "$ROOT_DIR/native/TradeReadyNative/NativeEstimateFollowUpNotifications.swift" \
+  "$ROOT_DIR/native/TradeReadyNative/NativeRemotePush.swift" \
   "$ROOT_DIR/native/TradeReadyNative/NativeNotificationCategories.swift" \
   "$ROOT_DIR/native/Phase10QualificationTests/main.swift" \
   -o "$OUTPUT_PATH"

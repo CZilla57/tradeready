@@ -859,12 +859,10 @@ private let cutoverOwner = "owner: Phase 12.00 — cutover-blocking parity gap (
 
 /// Events with no native emission, each with the named owner (contract §17.2).
 /// Phase 12 12.00b.3 (G2, owner decision D2 = build) wired `tax_settings_saved`
-/// through the Money tax card's settings sheet, so it left this list; G1 stays
-/// (owner decision D1).
-private let analyticsExclusions: [String: String] = [
-    "booking_request_opened": "G1: no native remote-push surface; \(cutoverOwner)",
-    "booking_update_opened": "G1: no native remote-push surface; \(cutoverOwner)",
-]
+/// through the Money tax card's settings sheet, and 12.00b.4 (G1, native remote
+/// push) wired `booking_request_opened` and `booking_update_opened` through
+/// `AppStore.openRemotePushRoute`, so the list is empty.
+private let analyticsExclusions: [String: String] = [:]
 /// Native-only catalog events with no RN `track(` site, each with its source.
 /// Roadmap Phase 23 (open-API spec §9) adds the two API-key events; the coach
 /// own-key/on-device spec (2026-10-16 §7) adds the two coach routing events.
@@ -1052,9 +1050,13 @@ private func testAnalyticsCatalog(root: URL, sources: [SourceFile]) {
     let unwired = catalogEvents.subtracting(reachable)
     expectEqual(unwired, Set(analyticsExclusions.keys),
                 "Q4 every catalog event without a reachable native emission is a named exclusion")
-    // 56: the AI consent events are emitted from the consent sheet and
-    // Settings call sites (spec 2026-10-16 §5); only the two G1 events stay unwired.
-    expectEqual(reachable.count, 56, "Q4 56 of 58 catalog events are wired natively")
+    // 58: the AI consent events are emitted from the consent sheet and
+    // Settings call sites (spec 2026-10-16 §5); 12.00b.4 wired the two G1 events.
+    expectEqual(reachable.count, 58, "Q4 all 58 catalog events are wired natively")
+    expect(reachable.isSuperset(of: ["booking_request_opened", "booking_update_opened"]),
+           "Q4 the G1 push-tap events are wired natively (12.00b.4)")
+    expect(live.contains("openRemotePushRoute"),
+           "Q4 openRemotePushRoute, the G1 events' only emitter, is called by the notification coordinator")
     expectEqual(unreachable, [:], "Q4 every native emission site is reachable (12.00b.3 wired tax_settings_saved)")
     expect(reachable.contains("tax_settings_saved"), "Q4 tax_settings_saved is wired natively (12.00b.3, G2)")
     expect(live.contains("commitTaxSettings"),
@@ -1074,6 +1076,10 @@ private func testAnalyticsCatalog(root: URL, sources: [SourceFile]) {
         expect(line.contains("Fixed (fix round 2") && !line.contains(cutoverOwner),
                "Q4 contract §17.2 \(gap) is recorded as fixed, with no Phase 12.00 owner")
     }
+    // Phase 12 12.00b.4: native remote push is built, so G1 names no cutover owner.
+    let g1 = gaps.components(separatedBy: "\n").first { $0.hasPrefix("| G1 |") } ?? ""
+    expect(g1.contains("Built in Phase 12 12.00b.4") && !g1.contains(cutoverOwner),
+           "Q4 contract §17.2 G1 is recorded as built, with no Phase 12.00 owner")
     // Phase 12 12.00b.3: the G2 editor is built, so its row names no cutover owner.
     let g2 = gaps.components(separatedBy: "\n").first { $0.hasPrefix("| G2 |") } ?? ""
     expect(g2.contains("Built in Phase 12 12.00b.3") && !g2.contains(cutoverOwner),

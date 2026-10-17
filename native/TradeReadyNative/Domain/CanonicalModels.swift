@@ -2287,17 +2287,32 @@ public extension Canonical {
             }
         }
 
+        /// `kind` and `environment` are native-only (G1, plan §3 12.00b.4):
+        /// `kind: "apns"` marks a raw APNs device token, which the Worker sends
+        /// to APNs directly; `environment` is `production` or `sandbox`. RN's
+        /// Expo token writes neither, and the Worker keeps sending it to Expo.
         public struct PushToken: Codable {
             public var token, platform, updatedAt: String
+            public var kind, environment: String?
             public var preservation: Preservation
+            public init(
+                token: String, platform: String, updatedAt: String,
+                kind: String? = nil, environment: String? = nil
+            ) {
+                self.token = token; self.platform = platform; self.updatedAt = updatedAt
+                self.kind = kind; self.environment = environment
+                preservation = Preservation()
+            }
             public init(from decoder: Decoder) throws {
                 var o = try ObjectReader(decoder); token = try o.required("token")
                 platform = try o.required("platform"); updatedAt = try o.required("updatedAt")
+                kind = try o.optional("kind"); environment = try o.optional("environment")
                 preservation = o.finish()
             }
             public func encode(to encoder: Encoder) throws {
                 var o = ObjectWriter(preservation); try o.put(token, for: "token")
                 try o.put(platform, for: "platform"); try o.put(updatedAt, for: "updatedAt")
+                try o.putOptional(kind, for: "kind"); try o.putOptional(environment, for: "environment")
                 try o.encode(to: encoder)
             }
         }

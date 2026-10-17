@@ -131,9 +131,20 @@ struct JobsView: View {
                     store.deepLinkedJobID = nil
                 }
             }
+            // G1: a booking push tap shows the list itself (RN `JobList`).
+            .onChange(of: store.pendingJobListRoute) { _, requested in
+                if requested {
+                    path = []
+                    store.pendingJobListRoute = false
+                }
+            }
             .onDisappear { isRootVisible = false }
             .onAppear {
                 isRootVisible = true
+                if store.pendingJobListRoute {
+                    path = []
+                    store.pendingJobListRoute = false
+                }
                 if let id = store.deepLinkedJobID, store.jobs.contains(where: { $0.id == id }) {
                     path = [id]
                     store.deepLinkedJobID = nil

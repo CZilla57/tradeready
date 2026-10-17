@@ -2,6 +2,8 @@ import SwiftUI
 
 @main
 struct TradeReadyNativeApp: App {
+    /// G1 (plan §3 12.00b.4): receives the APNs device token only.
+    @UIApplicationDelegateAdaptor(NativeAppDelegate.self) private var appDelegate
     @StateObject private var store: AppStore
     @StateObject private var followUpNotifications: NativeEstimateFollowUpNotificationCoordinator
     @StateObject private var ratingPrompts: NativeAppRatingPromptCoordinator
@@ -76,6 +78,12 @@ struct TradeReadyNativeApp: App {
             },
             markReminderPromptShown: { [weak store] in
                 store?.markInvoiceReminderPromptShown()
+            },
+            registerForRemotePush: {
+                NativeRemotePushRegistrar.register()
+            },
+            openRemotePushRoute: { [weak store] route in
+                store?.openRemotePushRoute(route)
             }
         )
         // Task 10.05 (N1): register the five per-family categories exactly
@@ -124,6 +132,11 @@ struct TradeReadyNativeApp: App {
         // A URL that arrived before this line is held and delivered now.
         NativeIntentURLRouter.shared.install { [weak store] url in
             store?.handle(url: url)
+        }
+        // G1: the app delegate's APNs token reaches the store here; the store
+        // saves it into `settings.pushToken` only when it changed.
+        NativeRemotePushTokenRelay.shared.install { [weak store] token in
+            store?.receiveRemotePushDeviceToken(token)
         }
         let scheduler = NativeBackgroundRefreshScheduler { [weak store] in
             guard let store else { return .skipped }
