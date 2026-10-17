@@ -1,7 +1,7 @@
 # AI Data-Sharing Consent — Design Spec
 
 **Date:** 2026-10-16
-**Status:** SPEC ONLY. Nothing built.
+**Status:** BUILT 2026-10-16 and committed on local `feat/ai-consent` (native only; owner approved local commits, no push). Verified: `run-all-domain-tests.sh` exit 0 including Worker `npm test` 710/710, Release compile succeeded. Device rows AI-21 to AI-26 still open. Build record: §13.
 **Origin:** owner request, 2026-10-16: "spec the consent prompt". It follows the question of whether the coach provider work needs anything before App Store review.
 **Builds on:** `docs/superpowers/specs/2026-10-16-coach-on-device-model-design.md` (own-key providers, on-device tier, `NativeAIProvider` catalog, `dataLocationNotice`).
 **Build target:** native SwiftUI app only. **No Worker, React Native, Vercel or migration changes.**
@@ -300,3 +300,53 @@ The plan must budget for the Phase 11 "reachable native emission" check, which l
 - **C6. Re-ask only on a version bump**, not on a schedule.
 
 **Owner check (not a code decision):** TradeReady's privacy policy at the §0.4 URL should name Groq as an AI subprocessor, and the App Store privacy label should cover user content and business data sent to AI services. Both are edited outside the app.
+
+## 13. Build record (2026-10-16)
+
+Built on the local branch `feat/ai-consent` (native only), following `docs/superpowers/plans/2026-10-16-ai-consent-implementation-plan.md`. The plan's ledger has the per-step record.
+
+### 13.1 What was built
+
+- **Core** `NativeAIConsent.swift`:
+  - `NativeAIRecipient`;
+  - `NativeAIFeature` with the cases `coach`, `coach_fallback`, `campaign`, `receipt`, `pricebook`. The code uses these names, not the spec's `campaignDraft`/`receiptScan`;
+  - the versioned record and all copy.
+- **Context lines:** the campaign, receipt and pricebook lines read "To …, TradeReady needs to send it to {name}." The spec had "…" there.
+- **Storage:** an owner-tagged `aiConsent` Keychain item, in every boundary wipe set. `readAIConsentState` tells an absent record apart from an unreadable one. Withdraw and Remove all clear an unreadable record, so they fail closed.
+- **Sheet** `NativeAIConsentSheet.swift`: detents are medium and large, so it fits the largest text sizes. Dismissing only works through the buttons.
+- **Transport:**
+  - `backendAllowed` is an async closure evaluated when the fallback happens, not a snapshot.
+  - `consentRequired(NativeAIRecipient)` is never wrapped as a backend failure.
+- **AppStore:**
+  - one planned-turn computation feeds both `coachConsentNeeded` and `sendCoachTurn`;
+  - second-line guards on every send path;
+  - with no owner binding nothing is asked and nothing is sent; today's sign-in failures surface instead;
+  - Remove all keeps the TradeReady AI grant;
+  - "Not now" on the coach fallback prompt clears the sticky backend flag (C4).
+- **UI:**
+  - **Coach:** a pre-send check, and a fallback prompt that puts the message back in the composer. The sheet clears on New chat or an owner change, and ⌘N is disabled while it is up.
+  - **Campaign, receipt, pricebook:** pre-action checks. The receipt check runs after the camera sheet has dismissed.
+  - **Settings:** an AI DATA SHARING section with Withdraw. The PRIVACY sentence is its own line.
+- **Analytics:** `ai_consent_decided` and `ai_consent_withdrawn`. Catalog count 58; 56 of 58 events wired.
+
+### 13.2 Reviews
+
+**Automated security review** (after Wave 3): 2 medium findings, both fixed.
+- A fail-open withdrawal on an unreadable record.
+- A stale `backendAllowed` snapshot.
+
+**Opus full review:** no high-severity leak.
+- **Fixed:**
+  - medium: the fallback re-check failing open if the owner binding vanishes mid-turn;
+  - low: the receipt sheet presenting while the camera sheet dismisses;
+  - the sticky-after-"Not now" contradiction with C4.
+- **Accepted residuals:**
+  - In transient auth states, `grantAIConsent` can refuse a save (`canChangeAIProviderKeys` is false), so Allow does nothing and the app asks again. This fails closed.
+  - `ai_chat_sent` fires twice when the owner allows after a fallback prompt. This only affects analytics.
+  - Only the coach sheet observes owner changes. A grant from the other sheets still binds to the current verified owner.
+
+### 13.3 Still open
+
+- Device rows AI-21 to AI-26.
+- TradeReady's privacy policy should name Groq, and the App Store privacy label needs a check. Both are for you to do.
+- A test-only seam, `testMarkAIKeyWipePending()`, exists on AppStore. It is never called by app code, like `coachOwnKeyOverride`.

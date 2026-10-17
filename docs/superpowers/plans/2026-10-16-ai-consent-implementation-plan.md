@@ -2,7 +2,7 @@
 
 Written 2026-10-16. Builds `docs/superpowers/specs/2026-10-16-ai-data-sharing-consent-design.md` (the "spec"; section numbers below are its sections).
 
-**Status:** RUNNING. The owner approved local commits on `feat/ai-consent` on 2026-10-16. No push.
+**Status:** DONE 2026-10-16. All waves complete; see the ledger.
 
 **Goal:** every spec section built, with green host tests and a green Release compile, spending most tokens on cheaper agents. Device rows stay deferred (spec §8.2).
 
@@ -193,6 +193,6 @@ There is no Fable review. This change handles no credentials or money: it gates 
 | 4A CoachView | Sonnet | done | 421cf461 merged. Pre-send check + fallback sheet; generation observer clears the sheet on New chat/owner change; ⌘N gated while sheet is up |
 | 4B entry points | Sonnet | done | 01edda45 merged. campaign, expense-editor, pricebook-ui green |
 | 4C Settings | Sonnet | done | 883e707a merged. a11y destructive count 27→28 (Withdraw). Orchestrator: phase11 wired count 54→56, now 525/525 |
-| 5 verification | orchestrator | not started | |
-| 6 review + fixes | Opus, Sonnet | not started | |
-| 7 close | orchestrator | not started | |
+| 5 verification | orchestrator | done | Full aggregate exit 0 twice (before and after review fixes), Worker 710/710 (main checkout node_modules symlinked), Release BUILD SUCCEEDED, doc refs and manifest current |
+| 6 review + fixes | Opus, Sonnet | done | Automated security review: 2 medium fixed (fail-open withdraw, stale backendAllowed snapshot). Opus: no high; fixed R1 medium (owner vanishes mid-turn), R2 (Not now clears sticky, C4), R3 (receipt sheet after camera dismiss). 3 low accepted (spec §13.2) |
+| 7 close | orchestrator | done | Spec Status + §13 build record; local commits only, nothing pushed or merged to master |
