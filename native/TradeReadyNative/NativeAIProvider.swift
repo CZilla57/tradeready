@@ -176,18 +176,18 @@ enum NativeAIProvider: String, CaseIterable, Sendable {
         extraBody.mapValues { $0.jsonObject }
     }
 
-    /// Where the provider says it stores data, quoted from its own privacy
-    /// policy (checked 2026-10-16, spec §6.2 / §12 D9). `nil` where the app
+    /// Where the provider says it stores data, taken from its own privacy
+    /// policy (checked 2026-12-29, spec §6.2 / §12 D9). `nil` where the app
     /// makes no claim. Shown in the key card and the PRIVACY notice.
     /// DeepSeek: cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html.
     /// Moonshot: platform.kimi.ai/docs/agreement/userprivacy (the international
-    /// platform this app calls, operated by Moonshot AI PTE. LTD.).
+    /// platform this app calls). Its 2026-11-25 version no longer names a country.
     var dataLocationNotice: String? {
         switch self {
         case .deepseek:
             return "DeepSeek's privacy policy says it collects, processes and stores personal data in the People's Republic of China."
         case .kimi:
-            return "Moonshot AI's privacy policy says it stores data on servers in Singapore."
+            return "Moonshot's Kimi privacy policy says your data may be stored on servers outside your country."
         case .anthropic, .openai, .xai, .groq, .openrouter:
             return nil
         }

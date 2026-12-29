@@ -315,8 +315,8 @@ func testPickerAndPrivacyCopy() {
                 "DeepSeek's privacy policy says it collects, processes and stores personal data in the People's Republic of China.",
                 "DeepSeek notice names the People's Republic of China (D9)")
     expectEqual(NativeAIProvider.kimi.dataLocationNotice,
-                "Moonshot AI's privacy policy says it stores data on servers in Singapore.",
-                "Moonshot notice names Singapore (D9)")
+                "Moonshot's Kimi privacy policy says your data may be stored on servers outside your country.",
+                "Moonshot notice says data may leave the country and names no location (D9)")
     expectEqual(NativeAIProvider.allCases.filter { $0.dataLocationNotice != nil }, [.deepseek, .kimi],
                 "only DeepSeek and Moonshot carry a data-location notice")
     expect(P.privacyText(for: .onDevice).hasPrefix("Simple requests are answered on your iPhone and your business summary stays on it."), "on-device privacy copy (§6.2)")
@@ -2235,8 +2235,8 @@ func testConsentCopy() {
     )
     expectEqual(
         C.whoReceives(for: .ownKey(.kimi)),
-        "Moonshot (Kimi), using the API key you saved, directly from this iPhone. Moonshot (Kimi)'s terms and privacy policy apply. Moonshot AI's privacy policy says it stores data on servers in Singapore.",
-        "who receives: Kimi includes its Singapore notice"
+        "Moonshot (Kimi), using the API key you saved, directly from this iPhone. Moonshot (Kimi)'s terms and privacy policy apply. Moonshot's Kimi privacy policy says your data may be stored on servers outside your country.",
+        "who receives: Kimi includes its data-location notice"
     )
     for provider in NativeAIProvider.allCases {
         let text = C.whoReceives(for: .ownKey(provider))
@@ -2246,7 +2246,7 @@ func testConsentCopy() {
             expect(text.hasSuffix("terms and privacy policy apply."), "\(provider.rawValue): no notice appended")
         }
     }
-    expect(!C.whoReceives(for: tr).contains("China") && !C.whoReceives(for: tr).contains("Singapore"), "TradeReady AI copy names no data location")
+    expect(!C.whoReceives(for: tr).contains("China") && !C.whoReceives(for: tr).contains("outside your country"), "TradeReady AI copy names no data location")
 
     expectEqual(C.footer, "Nothing is sent until you tap Allow. You can withdraw this anytime in Settings › AI Assistant.", "footer")
     expectEqual(C.allowAccessibilityLabel(for: tr), "Allow sending to TradeReady AI", "allow label: TradeReady AI")

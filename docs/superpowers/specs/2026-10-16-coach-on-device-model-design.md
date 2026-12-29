@@ -323,7 +323,7 @@ The privacy text depends on the route:
 
 - **Own provider:** "Each coach message includes a summary of your business data … It is sent to \(displayName) under your own account with them, and their terms and data-handling policies apply." For DeepSeek and Moonshot (Kimi) it then adds the provider's `dataLocationNotice`, which is also appended to that provider's key-card hint so it is seen before a key is saved:
   - DeepSeek: "DeepSeek's privacy policy says it collects, processes and stores personal data in the People's Republic of China." (cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html)
-  - Moonshot: "Moonshot AI's privacy policy says it stores data on servers in Singapore." (platform.kimi.ai/docs/agreement/userprivacy, the international platform this app calls, operated by Moonshot AI PTE. LTD.)
+  - Moonshot: "Moonshot's Kimi privacy policy says your data may be stored on servers outside your country." (platform.kimi.ai/docs/agreement/userprivacy, the international platform this app calls. Updated 2026-12-29: the policy's 2026-11-25 version no longer names Singapore.)
 - **On-device:** "Simple requests are answered on your iPhone and your business summary stays on it. Pricing, tax, math and longer questions, and anything the on-device model can't answer, are sent to TradeReady AI with the same summary."
 - **Backend:** unchanged.
 
@@ -446,7 +446,7 @@ Also:
   - Mistral is excluded because its keys have no prefix the redaction screens can recognize.
   - OpenRouter is included as the catch-all for other models (Qwen, Llama and so on) with one fixed default model. A free-text model field is deferred.
 - **D8. Explicit selection** instead of key-presence precedence (§3.2). With seven providers, "first saved key wins" is unpredictable.
-- **D9. Factual data-handling copy for every provider** (§6.2). The copy names the provider and says its terms apply. **Updated 2026-10-16 (owner):** DeepSeek and Moonshot also carry a one-sentence data-location notice taken from their own privacy policies (§6.2): the People's Republic of China for DeepSeek, Singapore for Moonshot's international platform. An earlier version of this note said both process data in China, which was wrong for Moonshot. **Still owner-run:** confirm the App Store privacy label still describes "sent to a third-party AI provider the user chooses with their own key".
+- **D9. Factual data-handling copy for every provider** (§6.2). The copy names the provider and says its terms apply. **Updated 2026-10-16 (owner):** DeepSeek and Moonshot also carry a one-sentence data-location notice taken from their own privacy policies (§6.2): the People's Republic of China for DeepSeek, Singapore for Moonshot's international platform. (Since 2026-12-29 Moonshot's notice names no country; see §6.2.) An earlier version of this note said both process data in China, which was wrong for Moonshot. **Still owner-run:** confirm the App Store privacy label still describes "sent to a third-party AI provider the user chooses with their own key".
 
 ## 13. Out of scope
 
