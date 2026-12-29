@@ -7,13 +7,15 @@ Line numbers are from commit `bb58bfa5`; search for the function name if they mo
 
 - Live on the App Store: 2.0.0 (build 16), since 2026-11-21.
 - Next release: 2.0.1 (build 17). Not uploaded as of this writing. The owner uploads it.
-- Code: local branch `fix/launch-readiness`. Not pushed, not merged. It is about
-  90 commits ahead of `origin/master`, so this Mac holds the only copy of that work.
-- Server: the live Worker (`67970d5e-c6fb-4175-b5b1-26ae72eabcdc`) was deployed from
-  `c7b14d5b`. The 2026-12-29 changes below are not on it.
+- Code: local branch `fix/launch-readiness`. Pushed to GitHub on 2026-12-29, not merged. It is
+  about 90 commits ahead of `origin/master`.
+- Server: the live Worker (`26fccb5c-4da8-4ecc-8633-c983b6356d49`) was deployed from
+  `f1c962e3` on 2026-12-29 at 15:18 UTC. The version before it was
+  `67970d5e-c6fb-4175-b5b1-26ae72eabcdc`.
 - Database: `20260920`, `20260921`, `20260922` and `20261228` were applied on 2026-12-28
-  (reported by the session that applied them). The other migrations have not been
-  confirmed live; see "Owner tasks".
+  (reported by the session that applied them). `20261229` and `20261230` were
+  applied and checked on 2026-12-29. Every table, function and trigger from the migrations up to
+  `20261003` exists live (checked by name only).
 - Pay page with tips: published (`1b29833` in the `tradeready-legal` repo).
 - Uncommitted owner changes, not part of this work. Leave them alone:
   `docs/app-store-listing.md`, `docs/native-ios-migration-roadmap.md`,
@@ -24,20 +26,23 @@ Already fixed, do not redo: saved emergency/travel/tax pricing, mileage and 2027
 figures, the January tax card, declining a booking, the estimate PDF attachment, coach
 recovery, Siri phrases, deposits replacing the bill, and reschedules reaching customers.
 
-## Fixed on 2026-12-29 (committed, not deployed)
+## Fixed on 2026-12-29 (server live, app not released)
 
-These changes are committed on `fix/launch-readiness`, not pushed. They need two database changes,
-a Worker deploy and the 2.0.1 app build before customers see them.
+These changes are committed on `fix/launch-readiness` and pushed. The server changes are live. The
+app changes need the 2.0.1 build before customers see them.
 
-**Order matters.** Apply both migrations, then deploy the Worker, then release the app:
+**Status:** both migrations were applied to the live database and checked on 2026-12-29. Every
+object listed in `supabase/verify/missing_objects.sql` was there too. The Worker was deployed after
+them. Next: release the app.
+
+**The order used**, for reference: both migrations, then the Worker, then the app.
 
 1. `supabase/migrations/20261229_autopay_occurrence_email_retry.sql`. Without it the new Worker
    stops autopay, invoice emails and reminders.
 2. `supabase/migrations/20261230_recurring_records.sql`. Without it the new Worker creates no
    recurring visits or invoices and logs an error every 15 minutes; everything else works.
 
-The current Worker runs safely with both applied. After each one, run its check (read-only; no rows
-means it worked): `supabase/verify/autopay_occurrence_email_retry.sql` and
+The checks are read-only; no rows means the migration is in place: `supabase/verify/autopay_occurrence_email_retry.sql` and
 `supabase/verify/recurring_records.sql`.
 
 1. **Autopay charging twice for one period.** Reproduced in a test, then fixed.
@@ -119,10 +124,6 @@ Nothing from the review is left to build. The open items are the decisions and t
 
 - Upload 2.0.1: run `scripts/testflight-upload-wizard.sh`. The defaults are now 2.0.1 and build 17.
   Paste the Sentry DSN when asked, or crash reporting will be off.
-- Server: apply the two new migrations, then deploy the Worker, in that order (see above).
-- Database: run `supabase/verify/missing_objects.sql` in the Supabase SQL editor. It only reads.
-  No rows means nothing is missing.
-- Back up the code by pushing `fix/launch-readiness` to GitHub.
 - Check on a phone, with 2.0.1 from TestFlight:
   - [ ] Email an estimate; the PDF is attached.
   - [ ] Hold a long AI coach chat, and scan a receipt.
