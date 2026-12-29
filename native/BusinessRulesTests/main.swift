@@ -23,8 +23,13 @@ expect(RecurrenceRules.nextDate(after: "2026-07-08", cadence: .weekly, calendar:
 expect(RecurrenceRules.nextDate(after: "2026-07-08", cadence: .monthly, calendar: utcCalendar), "2026-08-08", "monthly")
 expect(RecurrenceRules.nextDate(after: "2026-07-08", cadence: .quarterly, calendar: utcCalendar), "2026-10-08", "quarterly")
 expect(RecurrenceRules.nextDate(after: "2026-07-08", cadence: .annually, calendar: utcCalendar), "2027-07-08", "annually")
-expect(RecurrenceRules.nextDate(after: "2026-01-31", cadence: .monthly, calendar: utcCalendar), "2026-03-03", "JS month overflow")
-expect(RecurrenceRules.nextDate(after: "2024-02-29", cadence: .annually, calendar: utcCalendar), "2025-03-01", "JS year overflow")
+expect(RecurrenceRules.nextDate(after: "2026-01-31", cadence: .monthly, calendar: utcCalendar), "2026-02-28", "a short month uses its last day")
+expect(RecurrenceRules.nextDate(after: "2026-02-28", cadence: .monthly, anchorDay: 31, calendar: utcCalendar), "2026-03-31", "and the schedule returns to the 31st")
+expect(RecurrenceRules.nextDate(after: "2026-02-28", cadence: .monthly, calendar: utcCalendar), "2026-03-28", "a plan on the 28th stays on the 28th")
+expect(RecurrenceRules.nextDate(after: "2026-11-30", cadence: .quarterly, anchorDay: 30, calendar: utcCalendar), "2027-02-28", "quarterly into February")
+expect(RecurrenceRules.nextDate(after: "2026-12-31", cadence: .monthly, anchorDay: 31, calendar: utcCalendar), "2027-01-31", "across the year end")
+expect(RecurrenceRules.nextDate(after: "2024-02-29", cadence: .annually, calendar: utcCalendar), "2025-02-28", "a leap-day plan uses Feb 28 in other years")
+expect(RecurrenceRules.nextDate(after: "2027-02-28", cadence: .annually, anchorDay: 29, calendar: utcCalendar), "2028-02-29", "and Feb 29 in the next leap year")
 expect(RecurrenceRules.nextDate(after: "2026-07-31", cadence: .daily, calendar: utcCalendar), "2026-08-01", "month boundary")
 
 func recurrenceState(

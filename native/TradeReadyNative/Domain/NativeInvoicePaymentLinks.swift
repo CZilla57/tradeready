@@ -29,6 +29,8 @@ enum NativePaymentLinkError: Error, Equatable {
     case requiresBackend
     /// Nothing to request (non-positive or unparseable amount).
     case nothingToRequest
+    /// The owner hasn't saved a usable username or link for this provider.
+    case notConfigured
 }
 
 enum NativeInvoicePaymentLinks {
@@ -87,6 +89,14 @@ enum NativeInvoicePaymentLinks {
         return abs(amount - requested) <= epsilon
     }
 
+    /// Whether a cached link is one the server made for Stripe: TradeReady's
+    /// pay page or Stripe itself. Any other link belongs to a provider the
+    /// owner may since have switched away from.
+    static func isServerMintedLink(_ url: String) -> Bool {
+        guard let host = URL(string: url)?.host?.lowercased() else { return false }
+        return ["stripe.com", "gettradereadyapp.com"].contains { host == $0 || host.hasSuffix(".\($0)") }
+    }
+
     // MARK: - Offline builders
 
     /// The SINGLE definition of "safe to emit" for Square values
@@ -113,7 +123,11 @@ enum NativeInvoicePaymentLinks {
             return false
         case .square:
             return isSquarePaymentLink(trimmed)
-        case .paypal, .venmo, .custom:
+        case .paypal:
+            return !username(trimmed, hosts: ["paypal.me", "paypal.com/paypalme"]).isEmpty
+        case .venmo:
+            return !username(trimmed, hosts: ["venmo.com/u", "account.venmo.com/u", "venmo.com"]).isEmpty
+        case .custom:
             return !trimmed.isEmpty
         }
     }
@@ -129,6 +143,8 @@ enum NativeInvoicePaymentLinks {
         amount: Double
     ) throws -> String {
         guard amount.isFinite, amount > 0 else { throw NativePaymentLinkError.nothingToRequest }
+        guard provider != .stripe else { throw NativePaymentLinkError.requiresBackend }
+        guard isProviderConfigured(provider, key: providerKey) else { throw NativePaymentLinkError.notConfigured }
         let amt = String(format: "%.2f", amount)
         switch provider {
         case .stripe:
@@ -137,15 +153,14 @@ enum NativeInvoicePaymentLinks {
             let base = squareBase(providerKey)
             return "\(base)\(base.contains("?") ? "&" : "?")amount=\(amt)&invoice=\(invoiceNumber)"
         case .paypal:
-            let key = providerKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "https://paypal.me/\(key.isEmpty ? "yourusername" : key)/\(amt)"
+            return "https://paypal.me/\(username(providerKey, hosts: ["paypal.me", "paypal.com/paypalme"]))/\(amt)"
         case .venmo:
-            let key = providerKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = username(providerKey, hosts: ["venmo.com/u", "account.venmo.com/u", "venmo.com"])
             let note = encodeURIComponent("\(invoiceNumber) - \(description)")
-            return "https://venmo.com/\(key.isEmpty ? "yourusername" : key)?txn=pay&amount=\(amt)&note=\(note)"
+            return "https://venmo.com/\(key)?txn=pay&amount=\(amt)&note=\(note)"
         case .custom:
             let key = providerKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            let base = key.isEmpty ? "https://yourpaymentpage.com" : key
+            let base = key.contains("://") ? key : "https://\(key)"
             return "\(base)\(base.contains("?") ? "&" : "?")amount=\(amt)&invoice=\(invoiceNumber)"
         }
     }
@@ -161,9 +176,23 @@ enum NativeInvoicePaymentLinks {
         (value * 100).rounded() / 100
     }
 
+    /// The username from what the owner saved: a bare name, "@name", or the
+    /// provider's own profile link pasted whole.
+    private static func username(_ value: String, hosts: [String]) -> String {
+        var text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let scheme = text.range(of: "://") { text = String(text[scheme.upperBound...]) }
+        if text.lowercased().hasPrefix("www.") { text = String(text.dropFirst(4)) }
+        if let host = hosts.first(where: { text.lowercased().hasPrefix($0 + "/") }) {
+            text = String(text.dropFirst(host.count + 1))
+        } else if hosts.contains(text.lowercased()) {
+            return ""
+        }
+        text = String(text.prefix { !"/?#".contains($0) })
+        return text.hasPrefix("@") ? String(text.dropFirst()) : text
+    }
+
     private static func squareBase(_ providerKey: String) -> String {
         let value = providerKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isSquarePaymentLink(value) else { return "https://square.link/u/yourlink" }
         let lower = value.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return value }
         return "https://\(value)"

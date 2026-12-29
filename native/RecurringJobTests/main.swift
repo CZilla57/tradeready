@@ -221,7 +221,7 @@ struct RecurringJobTests {
             expect(!result.didChange, "a rule due in the future leaves no work to persist")
         }
 
-        // Date overflow: monthly from Jan 31 keeps JS setter overflow.
+        // Month end: monthly from Jan 31 falls on Feb 28, not March 3.
         do {
             let result = run(
                 rules: [try rule(
@@ -236,8 +236,8 @@ struct RecurringJobTests {
             expectEqual(result.newJobs[0].scheduledDate, "2026-01-31", "overflow occurrence keeps its due date")
             expectEqual(
                 result.updatedRules[0].nextDueDate,
-                "2026-03-03",
-                "monthly overflow matches JS Date, never Calendar clamping"
+                "2026-02-28",
+                "a short month uses its last day, so no visit is skipped"
             )
         }
 

@@ -530,9 +530,23 @@ struct PaymentsSettings: View {
             Section("STRIPE") {
                 if let status = store.stripeConnectStatus, status.connected {
                     HStack(spacing: 8) {
-                        Circle().fill(Color.tradeSuccessText).frame(width: 8, height: 8)
-                        Text(status.displayName.map { "Connected — \($0)" } ?? "Connected")
-                            .fontWeight(.semibold).foregroundStyle(Color.tradeSuccessText)
+                        // Connected isn't enough: Stripe must also have
+                        // approved the account to take payments.
+                        let ready = status.detailsSubmitted && status.chargesEnabled != false
+                        let title = ready ? "Connected" : status.detailsSubmitted ? "Waiting for Stripe" : "Setup not finished"
+                        Circle().fill(ready ? Color.tradeSuccessText : Color.tradeWarningText).frame(width: 8, height: 8)
+                        Text(status.displayName.map { "\(title) — \($0)" } ?? title)
+                            .fontWeight(.semibold).foregroundStyle(ready ? Color.tradeSuccessText : Color.tradeWarningText)
+                    }
+                    if status.detailsSubmitted, status.chargesEnabled == false {
+                        Text("Stripe can't take payments for you yet. It may still be checking your details, or need more from you.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button { Task { await connect() } } label: {
+                            HStack {
+                                Text("Check with Stripe")
+                                if onboardBusy { Spacer(); ProgressView() }
+                            }
+                        }.disabled(onboardBusy)
                     }
                     if !status.detailsSubmitted {
                         Text("Tap below to complete your Stripe account setup before accepting payments.")
@@ -913,10 +927,12 @@ struct NotificationSettings: View {
             Toggle("Appointment reminders", isOn: $store.settings.appointmentRemindersEnabled)
             Toggle("Estimate follow-ups", isOn: $store.settings.estimateFollowUpsEnabled)
             Toggle("Create invoice when complete", isOn: $store.settings.autoInvoiceOnComplete)
+            Toggle("Email that invoice automatically", isOn: $store.settings.autoEmailInvoiceOnComplete)
+                .disabled(!store.settings.autoInvoiceOnComplete)
         } header: {
             Text("JOBS")
         } footer: {
-            Text("Follow-up notifications remind you to contact customers; they never send a message automatically. Completing an eligible job can create its invoice automatically.")
+            Text("Follow-up notifications remind you to contact customers; they never send a message automatically. Completing an eligible job can create its invoice automatically. With automatic email on, the customer gets that invoice within about 15 minutes, if they have an email address on file.")
         }
         Section("SYSTEM PERMISSION") {
             switch followUpNotifications.permissionState {

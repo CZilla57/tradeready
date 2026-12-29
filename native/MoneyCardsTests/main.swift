@@ -525,7 +525,7 @@ private func testTaxCard() {
                 "income-rate prompt when unset")
     expectEqual(card.breakdown.staleRatesNote, nil, "a known tax year has no stale-rates note")
     expectEqual(card.breakdown.mileageDisclosure,
-                "Mileage from this device's trip log (1 trip this year) — not synced.",
+                "Mileage from your trip log (1 trip this year).",
                 "single-trip disclosure copy")
     expectEqual(card.breakdown.disclaimer, "Estimate only — not tax advice. Assumes net profit under $200k.",
                 "the disclaimer is always present")

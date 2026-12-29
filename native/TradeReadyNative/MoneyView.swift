@@ -149,6 +149,9 @@ struct MoneyView: View {
 
                 if overview.state == .trueEmpty {
                     NativeMoneyTrueEmptyState()
+                    // Mileage, tax settings and the pricebook are where a new
+                    // owner starts, so they don't wait for a first record.
+                    toolsSection(overview)
                 } else {
                     cashFlowSection(overview)
                     customersSection(overview)

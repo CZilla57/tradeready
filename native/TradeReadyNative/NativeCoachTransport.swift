@@ -43,7 +43,8 @@ struct NativeCoachMessage: Equatable, Sendable {
 /// a one-line, separately reviewed edit rather than a scattered string change.
 enum NativeCoachModel {
     static let anthropic = "claude-sonnet-4-6"
-    static let groq = "llama-3.1-8b-instant"
+    /// Groq shut down llama-3.1-8b-instant on 2026-08-16.
+    static let groq = "openai/gpt-oss-20b"
 }
 
 /// The tier one coach turn routes to (§2.1), key-free. Built only from a

@@ -410,6 +410,7 @@ struct BusinessSettings: Codable, Hashable {
     var onMyWayTemplate = ""
     var estimateFollowUpsEnabled = true
     var autoInvoiceOnComplete = false
+    var autoEmailInvoiceOnComplete = false
     var autoSendRecurringInvoicesEnabled = false
     var bookingEnabled = false
     var bookableSlotsEnabled = false
@@ -475,6 +476,7 @@ struct BusinessSettings: Codable, Hashable {
         onMyWayTemplate = try c.decodeIfPresent(String.self, forKey: .onMyWayTemplate) ?? onMyWayTemplate
         estimateFollowUpsEnabled = try c.decodeIfPresent(Bool.self, forKey: .estimateFollowUpsEnabled) ?? estimateFollowUpsEnabled
         autoInvoiceOnComplete = try c.decodeIfPresent(Bool.self, forKey: .autoInvoiceOnComplete) ?? autoInvoiceOnComplete
+        autoEmailInvoiceOnComplete = try c.decodeIfPresent(Bool.self, forKey: .autoEmailInvoiceOnComplete) ?? autoEmailInvoiceOnComplete
         autoSendRecurringInvoicesEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoSendRecurringInvoicesEnabled) ?? autoSendRecurringInvoicesEnabled
         bookingEnabled = try c.decodeIfPresent(Bool.self, forKey: .bookingEnabled) ?? bookingEnabled
         bookableSlotsEnabled = try c.decodeIfPresent(Bool.self, forKey: .bookableSlotsEnabled) ?? bookableSlotsEnabled
@@ -570,7 +572,11 @@ extension Color {
 }
 
 extension Double {
-    var currency: String { formatted(.currency(code: "USD").precision(.fractionLength(0...2))) }
+    /// "$1,234" for whole dollars, "$1,234.50" otherwise: never "$1,234.5".
+    var currency: String {
+        let hasCents = (self * 100).rounded().truncatingRemainder(dividingBy: 100) != 0
+        return formatted(.currency(code: "USD").precision(.fractionLength(hasCents ? 2 : 0)))
+    }
 }
 
 extension Date {

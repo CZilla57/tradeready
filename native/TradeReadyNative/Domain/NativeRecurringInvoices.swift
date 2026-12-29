@@ -42,6 +42,13 @@ struct NativeRecurringInvoiceGeneration {
 }
 
 enum NativeRecurringInvoices {
+    /// The day the plan started on, when it was 29-31. A plan made in this
+    /// app stores its start date as `createdAt`; RN stored a timestamp there,
+    /// which says nothing about the schedule and has no anchor.
+    static func anchorDay(_ rule: Canonical.RecurringInvoice) -> Int? {
+        RecurrenceRules.monthEndAnchor(rule.createdAt)
+    }
+
     /// Generates every occurrence due through `today` ("YYYY-MM-DD").
     /// `makeInvoiceID` stamps each occurrence (`inv<ms>`, monotonic within
     /// the run — issue-date extraction depends on the digits-only shape);
@@ -112,7 +119,8 @@ enum NativeRecurringInvoices {
                 rule.lastGeneratedDate = rule.nextDueDate
                 guard let cadence = RecurrenceCadence(rawValue: rule.cadence) else { break }
                 let advanced = RecurrenceRules.nextDate(
-                    after: rule.nextDueDate, cadence: cadence, calendar: calendar)
+                    after: rule.nextDueDate, cadence: cadence,
+                    anchorDay: anchorDay(rule), calendar: calendar)
                 // A non-advancing step would spin forever; stop the rule's
                 // loop rather than hang the sync pass.
                 guard advanced > rule.nextDueDate else { break }

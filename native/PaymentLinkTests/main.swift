@@ -56,5 +56,28 @@ do {
     expect(false, "zero amount must refuse")
 } catch NativePaymentLinkError.nothingToRequest { } catch { expect(false, "zero amount throws nothingToRequest") }
 
+// An unset provider makes no link: a placeholder page belongs to a stranger.
+for (provider, key) in [(NativePaymentProvider.paypal, " "), (.venmo, ""), (.custom, ""), (.square, "sq-token"), (.paypal, "https://paypal.me/")] {
+    do {
+        _ = try NativeInvoicePaymentLinks.offlineLink(invoiceNumber: "INV-1", description: "Work", provider: provider, providerKey: key, amount: 100)
+        expect(false, "\(provider) without a usable value must refuse")
+    } catch NativePaymentLinkError.notConfigured { } catch { expect(false, "\(provider) throws notConfigured") }
+}
+// A pasted profile link or @name means the same as the bare username.
+for key in ["johndoe", "@johndoe", "https://paypal.me/johndoe", "https://www.paypal.com/paypalme/johndoe/", "paypal.me/johndoe?x=1"] {
+    let link = try? NativeInvoicePaymentLinks.offlineLink(invoiceNumber: "INV-1", description: "Work", provider: .paypal, providerKey: key, amount: 100)
+    expect(link == "https://paypal.me/johndoe/100.00", "paypal from \(key), got \(link ?? "nil")")
+}
+for key in ["@janedoe", "https://venmo.com/janedoe", "https://account.venmo.com/u/janedoe", "venmo.com/u/janedoe"] {
+    let link = try? NativeInvoicePaymentLinks.offlineLink(invoiceNumber: "INV-1", description: "Work", provider: .venmo, providerKey: key, amount: 50)
+    expect(link?.hasPrefix("https://venmo.com/janedoe?txn=pay") == true, "venmo from \(key), got \(link ?? "nil")")
+}
+let custom = try? NativeInvoicePaymentLinks.offlineLink(invoiceNumber: "INV-1", description: "Work", provider: .custom, providerKey: "pay.example.com/me", amount: 5)
+expect(custom == "https://pay.example.com/me?amount=5.00&invoice=INV-1", "a custom link without a scheme gets https")
+expect(NativeInvoicePaymentLinks.isServerMintedLink("https://gettradereadyapp.com/pay.html?t=1")
+       && NativeInvoicePaymentLinks.isServerMintedLink("https://buy.stripe.com/abc")
+       && !NativeInvoicePaymentLinks.isServerMintedLink("https://paypal.me/johndoe/100.00")
+       && !NativeInvoicePaymentLinks.isServerMintedLink("https://notstripe.com/x"), "only Stripe links are reused")
+
 if failures == 0 { print("PaymentLinkTests: all tests passed") } else { print("PaymentLinkTests: \(failures) failure(s)") }
 exit(failures == 0 ? 0 : 1)

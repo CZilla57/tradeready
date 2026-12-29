@@ -28,6 +28,21 @@ struct NativeJobDuplicateDraft: Identifiable {
     var id: String { job.id }
 }
 
+/// The markup, overhead and margin a new job starts with: the business
+/// defaults from Settings, or RN's 20 / 15 / 20 when there are none yet
+/// (`AddJobScreen.tsx`).
+struct NativePricingDefaults: Equatable {
+    var materialMarkup: Decimal
+    var overhead: Decimal
+    var margin: Decimal
+
+    init(settings: Canonical.Settings?) {
+        materialMarkup = settings?.materialMarkup ?? 20
+        overhead = settings?.overheadPercent ?? 15
+        margin = settings?.marginPercent ?? 20
+    }
+}
+
 struct NativeJobPricingDraft: Identifiable {
     let jobID: String
     var laborHours: Decimal
@@ -53,10 +68,15 @@ struct NativeJobPricingDraft: Identifiable {
         laborBreakdown = job.laborBreakdown
         laborRate = job.laborRate == 0 ? (settings?.laborRate ?? 85) : job.laborRate
         materials = job.materials
-        materialMarkup = job.materialMarkup
         jobCosts = job.jobCosts ?? []
-        overheadPercent = job.overhead
-        marginPercent = job.margin
+        // A job nobody has priced yet starts from the Settings defaults. This
+        // also covers jobs created before new jobs stored them.
+        let neverPriced = job.laborHours == 0 && job.materials.isEmpty && (job.jobCosts ?? []).isEmpty
+            && job.materialMarkup == 0 && job.overhead == 0 && job.margin == 0
+        let defaults = NativePricingDefaults(settings: settings)
+        materialMarkup = neverPriced ? defaults.materialMarkup : job.materialMarkup
+        overheadPercent = neverPriced ? defaults.overhead : job.overhead
+        marginPercent = neverPriced ? defaults.margin : job.margin
         travelFeePerMile = settings?.travelFeePerMile ?? 0
         emergencyMultiplier = settings?.emergencyMultiplier ?? Decimal(string: "1.5")!
         minimumJobFee = settings?.minimumJobFee ?? 75
@@ -171,6 +191,15 @@ struct NativeInvoiceFromJobDraft: Identifiable {
 }
 
 enum CanonicalUIAdapters {
+    /// Overdue reminders go out 1 and 7 days past due (RN's defaults,
+    /// `utils/storage/defaults.ts`). No screen edits the days, so an empty
+    /// list only comes from a settings record created before this default.
+    static let defaultReminderDays = [1, 7]
+
+    private static var defaultReminderRules: Canonical.JSONValue {
+        .array(defaultReminderDays.map { .object(["days": .number(Decimal($0))]) })
+    }
+
     /// Creates a complete canonical record for a UI draft that has no baseline.
     /// Existing records must use the `CanonicalUIEdit` overloads so fields the
     /// current UI cannot represent are retained.
@@ -189,15 +218,23 @@ enum CanonicalUIAdapters {
         return try decode(fields)
     }
 
-    static func canonical(from value: Job, calendar: Calendar = .current) throws -> Canonical.Job {
+    /// `pricing` is passed for a job the owner creates, so its first estimate
+    /// carries the Settings markup, overhead and margin. Without it (legacy
+    /// import, sample data) they stay 0.
+    static func canonical(
+        from value: Job,
+        pricing: NativePricingDefaults? = nil,
+        calendar: Calendar = .current
+    ) throws -> Canonical.Job {
         var fields: [String: Canonical.JSONValue] = [
             "id": .string(value.id), "customerId": .string(value.customerId),
             "customerName": .string(value.customerName), "title": .string(value.title),
             "description": .string(value.description), "status": .string(value.status.rawValue),
             "address": .string(value.address), "estimateTotal": number(value.estimateTotal),
             "laborHours": number(value.laborHours), "laborRate": number(value.laborRate),
-            "materials": .array([]), "materialMarkup": .number(0), "overhead": .number(0),
-            "margin": .number(0), "notes": .string(value.notes), "createdAt": .string(timestamp(value.createdAt))
+            "materials": .array([]), "materialMarkup": .number(pricing?.materialMarkup ?? 0),
+            "overhead": .number(pricing?.overhead ?? 0), "margin": .number(pricing?.margin ?? 0),
+            "notes": .string(value.notes), "createdAt": .string(timestamp(value.createdAt))
         ]
         if let invoiceId = value.invoiceId { fields["invoiceId"] = .string(invoiceId) }
         if let archivedAt = value.archivedAt { fields["archivedAt"] = .string(archivedAt) }
@@ -231,6 +268,11 @@ enum CanonicalUIAdapters {
             "nextDueDate": .string(RecurrenceRules.nextDate(after: startDate, cadence: cadence)),
             "isActive": .bool(true), "createdAt": .string(createdAt)
         ]
+        // A month-end start day (29-31) is kept, so a short month doesn't
+        // permanently move the schedule (`RecurrenceRules.nextDate`).
+        if let anchor = RecurrenceRules.monthEndAnchor(startDate) {
+            fields[RecurrenceRules.anchorDayKey] = .number(Decimal(anchor))
+        }
         if let costs = job.jobCosts { fields["jobCosts"] = try json(costs) }
         // Phase 21: occurrences of the rule are at the source job's property.
         if let propertyId = job.propertyId { fields["propertyId"] = .string(propertyId) }
@@ -882,7 +924,7 @@ enum CanonicalUIAdapters {
             "phone": .string(value.phone), "email": .string(value.email), "address": .string(value.address),
             "region": value.region.isEmpty ? .null : .string(value.region),
             "logoPhoto": value.logoPhoto.isEmpty ? .null : .string(value.logoPhoto), "trade": .string(value.trade),
-            "laborRate": number(value.laborRate), "laborCostRate": number(value.ownerLaborCostRate),
+            "laborRate": number(value.laborRate), "laborCostRate": value.ownerLaborCostRate > 0 ? number(value.ownerLaborCostRate) : .null,
             "materialMarkup": number(value.materialMarkup), "overheadPercent": number(value.overheadPercent),
             "marginPercent": number(value.marginPercent), "minimumJobFee": number(value.minimumJobFee),
             "travelFeePerMile": .number(0), "emergencyMultiplier": number(value.emergencyMultiplier),
@@ -898,7 +940,7 @@ enum CanonicalUIAdapters {
             "paymentNotes": .string(value.paymentNotes), "provider": .string(value.paymentProvider),
             "providerKey": .string(value.paymentProviderKey),
             "providerKeys": .object(Dictionary(uniqueKeysWithValues: value.paymentProviderKeys.map { ($0.key, .string($0.value)) })),
-            "rules": .array([]),
+            "rules": defaultReminderRules,
             "autoOutreachEnabled": .bool(value.autoOutreachEnabled),
             "autoSendEmailEnabled": .bool(value.autoSendEmailEnabled),
             "appointmentRemindersEnabled": .bool(value.appointmentRemindersEnabled),
@@ -907,7 +949,7 @@ enum CanonicalUIAdapters {
             "estimateFollowUpsEnabled": .bool(value.estimateFollowUpsEnabled),
             "autoInvoiceOnComplete": .bool(value.autoInvoiceOnComplete),
             "autoSendRecurringInvoicesEnabled": .bool(value.autoSendRecurringInvoicesEnabled),
-            "autoEmailInvoiceOnComplete": .bool(false), "anthropicKey": .string(""), "groqKey": .string(""),
+            "autoEmailInvoiceOnComplete": .bool(value.autoEmailInvoiceOnComplete), "anthropicKey": .string(""), "groqKey": .string(""),
             "reviewRequestEnabled": .bool(value.reviewRequestEnabled),
             "reviewRequestTemplate": .string(value.reviewRequestTemplate),
             "googleReviewLink": .string(value.googleReviewLink),
@@ -1105,6 +1147,8 @@ enum CanonicalUIAdapters {
         update(&fields, "onMyWayTemplate", edit.value.onMyWayTemplate, original.onMyWayTemplate)
         updateBool(&fields, "estimateFollowUpsEnabled", edit.value.estimateFollowUpsEnabled, original.estimateFollowUpsEnabled)
         updateBool(&fields, "autoInvoiceOnComplete", edit.value.autoInvoiceOnComplete, original.autoInvoiceOnComplete)
+        updateBool(&fields, "autoEmailInvoiceOnComplete", edit.value.autoEmailInvoiceOnComplete, original.autoEmailInvoiceOnComplete)
+        if edit.value != original, edit.baseline.rules.isEmpty { fields["rules"] = defaultReminderRules }
         updateBool(&fields, "autoSendRecurringInvoicesEnabled", edit.value.autoSendRecurringInvoicesEnabled, original.autoSendRecurringInvoicesEnabled)
         updateBool(&fields, "reviewRequestEnabled", edit.value.reviewRequestEnabled, original.reviewRequestEnabled)
         update(&fields, "googleReviewLink", edit.value.googleReviewLink, original.googleReviewLink)
@@ -1220,6 +1264,7 @@ enum CanonicalUIAdapters {
         result.onMyWayTemplate = value.onMyWayTemplate
         result.estimateFollowUpsEnabled = value.estimateFollowUpsEnabled
         result.autoInvoiceOnComplete = value.autoInvoiceOnComplete
+        result.autoEmailInvoiceOnComplete = value.autoEmailInvoiceOnComplete
         result.autoSendRecurringInvoicesEnabled = value.autoSendRecurringInvoicesEnabled ?? false
         result.bookingEnabled = value.bookingLink?.enabled ?? false
         result.bookableSlotsEnabled = value.schedule?.bookableSlotsEnabled ?? false

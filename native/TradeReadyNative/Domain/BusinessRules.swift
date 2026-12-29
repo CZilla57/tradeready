@@ -19,11 +19,24 @@ struct RecurrenceState: Equatable {
 }
 
 enum RecurrenceRules {
-    /// Matches JavaScript Date setter overflow rather than Calendar's clamping:
-    /// 2026-01-31 + one month is 2026-03-03.
+    /// Rule key (kept in the record's preserved fields) holding the day of the
+    /// month a schedule started on, when that is 29, 30 or 31.
+    static let anchorDayKey = "anchorDay"
+
+    /// The start day to remember for `date`, or nil when every month has it.
+    static func monthEndAnchor(_ date: String) -> Int? {
+        dateParts(date).flatMap { $0.day > 28 ? $0.day : nil }
+    }
+
+    /// The next occurrence. A month without the day uses its last day
+    /// (2026-01-31 + one month is 2026-02-28). RN's date math overflowed into
+    /// the following month instead, which skipped February's visit and
+    /// invoice and moved every later one. `anchorDay` is the schedule's
+    /// original day, so the occurrence after a short month returns to it.
     static func nextDate(
         after date: String,
         cadence: RecurrenceCadence,
+        anchorDay: Int? = nil,
         calendar inputCalendar: Calendar = .current
     ) -> String {
         guard let parts = dateParts(date) else { return date }
@@ -48,14 +61,14 @@ enum RecurrenceRules {
             year += 1
         }
 
-        // Normalize the target month first, then add day - 1 from its first day.
-        // This is equivalent to JS setMonth/setFullYear with an overflowing day.
         let zeroBasedMonth = month - 1
         year += zeroBasedMonth / 12
         month = zeroBasedMonth % 12 + 1
         guard let first = calendar.date(from: DateComponents(
             calendar: calendar, year: year, month: month, day: 1
-        )), let result = calendar.date(byAdding: .day, value: day - 1, to: first)
+        )), let days = calendar.range(of: .day, in: .month, for: first)?.count,
+              let result = calendar.date(
+                byAdding: .day, value: min(max(day, anchorDay ?? day), days) - 1, to: first)
         else { return date }
         return localDate(result, calendar: calendar)
     }
@@ -78,13 +91,14 @@ enum RecurrenceRules {
     static func fastForwardedInvoiceDate(
         _ state: RecurrenceState,
         cadence: RecurrenceCadence,
+        anchorDay: Int? = nil,
         through today: String,
         calendar: Calendar = .current
     ) -> String {
         guard !isEndConditionMet(state) else { return state.nextDueDate }
         var next = state.nextDueDate
         while next <= today {
-            let advanced = nextDate(after: next, cadence: cadence, calendar: calendar)
+            let advanced = nextDate(after: next, cadence: cadence, anchorDay: anchorDay, calendar: calendar)
             guard advanced > next else { break }
             next = advanced
         }

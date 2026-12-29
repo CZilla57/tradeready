@@ -228,7 +228,8 @@ extension NativeEstimateReviewDraft {
             businessEmail: businessEmail,
             businessAddress: businessAddress,
             businessLogoReference: businessLogoReference,
-            jobDescription: jobDescription
+            jobDescription: jobDescription,
+            serviceAddress: serviceAddress
         )
     }
 }
@@ -1669,7 +1670,9 @@ final class AppStore: ObservableObject {
                     isPaid: paidByID[record.id] ?? record.paid, due: record.due,
                     jobID: record.jobId, importBatchId: record.importBatchId)
             },
-            ruleDays: (snapshot.payload.settings?.rules ?? []).map(\.days),
+            ruleDays: snapshot.payload.settings?.rules.isEmpty == false
+                ? (snapshot.payload.settings?.rules ?? []).map(\.days)
+                : CanonicalUIAdapters.defaultReminderDays,
             autoOutreachEnabled: settings.autoOutreachEnabled,
             jobStatusByID: jobStatusByID,
             now: now)
@@ -2229,18 +2232,27 @@ final class AppStore: ObservableObject {
         do {
             guard Self.ledgerBalance(latest) > PaymentLedger.paidEpsilon else { return }
             do {
-                let link = try await service.createPaymentLink(
-                    invoice: latest, amount: Self.ledgerBalance(latest), sessionBytes: credentials.sessionBytes)
-                guard authenticatedUserSubject == owner,
-                      let current = snapshot.payload.invoices?.first(where: {
-                          $0.id == invoiceID && $0.autoEmailRequestedAt != nil
-                      })
-                else { return }
-                if abs(Self.ledgerBalance(current) - Self.ledgerBalance(latest)) <= PaymentLedger.paidEpsilon {
+                // PayPal, Venmo, Square and custom links are built here, so
+                // the email carries the way to pay the owner chose.
+                if let provider = NativePaymentProvider(rawValue: settings.provider), provider != .stripe {
+                    _ = try? await generateInvoicePaymentLink(
+                        invoiceID: invoiceID, amount: Self.ledgerBalance(latest), provider: provider)
+                    guard let current = snapshot.payload.invoices?.first(where: { $0.id == invoiceID }) else { return }
                     latest = current
-                    latest.paymentLinkUrl = link.absoluteString
-                    latest.paymentLinkAmount = Self.ledgerBalance(latest)
-                    try persistInvoiceDeliveryFields(latest)
+                } else {
+                    let link = try await service.createPaymentLink(
+                        invoice: latest, amount: Self.ledgerBalance(latest), sessionBytes: credentials.sessionBytes)
+                    guard authenticatedUserSubject == owner,
+                          let current = snapshot.payload.invoices?.first(where: {
+                              $0.id == invoiceID && $0.autoEmailRequestedAt != nil
+                          })
+                    else { return }
+                    if abs(Self.ledgerBalance(current) - Self.ledgerBalance(latest)) <= PaymentLedger.paidEpsilon {
+                        latest = current
+                        latest.paymentLinkUrl = link.absoluteString
+                        latest.paymentLinkAmount = Self.ledgerBalance(latest)
+                        try persistInvoiceDeliveryFields(latest)
+                    }
                 }
             } catch NativeInvoiceDeliveryError.rejectedSession {
                 // One verified-refresh retry, then give up until the next scan.
@@ -2258,6 +2270,11 @@ final class AppStore: ObservableObject {
                 latest.paymentLinkUrl = link.absoluteString
                 latest.paymentLinkAmount = Self.ledgerBalance(current)
                 try persistInvoiceDeliveryFields(latest)
+            } catch NativeInvoiceDeliveryError.unavailable {
+                // No link could be made: Stripe isn't connected (the usual
+                // case), or the server is down, and then the upload below
+                // fails too and the next scan retries both. The invoice is
+                // still emailed, so it still needs its PDF.
             }
             guard authenticatedUserSubject == owner,
                   snapshot.payload.invoices?.contains(where: {
@@ -2688,9 +2705,11 @@ final class AppStore: ObservableObject {
         else { throw NativeInvoiceDeliveryError.invalidAmount }
         let requested = NSDecimalNumber(decimal: amount).doubleValue
         let cachedAmount = record.paymentLinkAmount.map { NSDecimalNumber(decimal: $0).doubleValue }
-        if NativeInvoicePaymentLinks.cachedLinkMatches(
+        // Only a Stripe link is worth reusing: it costs a server call. The
+        // others are rebuilt, so a changed provider or username takes effect.
+        if provider == .stripe, NativeInvoicePaymentLinks.cachedLinkMatches(
             url: record.paymentLinkUrl, amount: cachedAmount, requested: requested),
-           let cached = record.paymentLinkUrl, let url = URL(string: cached) {
+           let cached = record.paymentLinkUrl, NativeInvoicePaymentLinks.isServerMintedLink(cached), let url = URL(string: cached) {
             return url
         }
         let key = settings.providerKey(for: provider.rawValue)
@@ -2702,10 +2721,12 @@ final class AppStore: ObservableObject {
                 providerKey: key,
                 amount: requested)
             guard let url = URL(string: link) else { throw NativeInvoiceDeliveryError.invalidResponse }
-            var updated = record
-            updated.paymentLinkUrl = link
-            updated.paymentLinkAmount = amount
-            try persistInvoiceDeliveryFields(updated)
+            if record.paymentLinkUrl != link || record.paymentLinkAmount != amount {
+                var updated = record
+                updated.paymentLinkUrl = link
+                updated.paymentLinkAmount = amount
+                try persistInvoiceDeliveryFields(updated)
+            }
             return url
         }
         guard let service = configuredInvoiceDeliveryService(), let credentials = currentSyncCredentials() else {
@@ -3814,6 +3835,56 @@ final class AppStore: ObservableObject {
         return changed.count
     }
 
+    /// Moves "Invoiced" jobs to "Paid" when their invoice is fully paid, for
+    /// payments that came in through sync (pay page, autopay, another
+    /// device). Same rule as the owner-recorded paths. A refused change's job
+    /// is left alone, as in `reconcileEstimateDecisions`.
+    @discardableResult
+    func advanceJobsForPaidInvoices() -> Int {
+        guard mayGenerateRecurringRecords, !persistenceWritesBlocked,
+              let refused = try? rejectedChangeKeys()
+        else { return 0 }
+        let before = jobs.map(\.lifecycleJob)
+        let after = JobLifecycleRules.advancePaidInvoiceJobs(before, invoices: invoices.map(\.workflowLedger))
+        let paidJobIDs = Set(zip(before, after).filter { $0.status != $1.status }.map(\.1.id))
+        guard !paidJobIDs.isEmpty else { return 0 }
+        var updated = snapshot
+        var records = updated.payload.jobs ?? []
+        var changed: [Canonical.Job] = []
+        for index in records.indices
+        where paidJobIDs.contains(records[index].id) && !refused.contains("jobs/\(records[index].id)") {
+            records[index].status = JobStatus.paid.rawValue
+            changed.append(records[index])
+        }
+        guard !changed.isEmpty else { return 0 }
+        updated.payload.jobs = records
+        do {
+            try commitSnapshot(updated)
+        } catch {
+            print("TradeReadyPaidJobs stage=commit")
+            return 0
+        }
+        for job in changed { enqueueUpsert(table: "jobs", recordId: job.id, record: job) }
+        return changed.count
+    }
+
+    /// The lowest price that covers this job's costs, for the editor's
+    /// warning on a hand-typed total. Uses the job's saved costs with the
+    /// hours and rate being edited; nil when there is nothing to cost yet.
+    func breakEvenPrice(for job: Job) -> Double? {
+        let settings = snapshot.payload.settings
+        guard let record = snapshot.payload.jobs?.first(where: { $0.id == job.id })
+                ?? (try? CanonicalUIAdapters.canonical(from: job, pricing: NativePricingDefaults(settings: settings)))
+        else { return nil }
+        var draft = NativeJobPricingDraft(job: record, settings: settings)
+        draft.laborHours = Decimal(job.laborHours)
+        draft.laborRate = Decimal(job.laborRate)
+        guard draft.laborHours > 0 || !draft.materials.isEmpty || !draft.jobCosts.isEmpty else { return nil }
+        // The minimum job fee is a floor on the price, not a cost.
+        draft.minimumJobFee = 0
+        return NSDecimalNumber(decimal: PricingEngine.breakEvenPrice(draft.input)).doubleValue
+    }
+
     /// Canonical read model for the change-order section. Callers receive a
     /// value copy, so an open sheet cannot mutate or later overwrite the
     /// snapshot without going back through the ID-based commit methods below.
@@ -4193,7 +4264,8 @@ final class AppStore: ObservableObject {
                 var edit = try CanonicalUIAdapters.edit(template); edit.value = value
                 result = try CanonicalUIAdapters.canonical(from: edit)
             } else {
-                result = try CanonicalUIAdapters.canonical(from: value)
+                result = try CanonicalUIAdapters.canonical(
+                    from: value, pricing: NativePricingDefaults(settings: updated.payload.settings))
             }
             // Task 11.08: RN `job_created` (AddJobScreen.tsx:400) fires for a
             // new record only; `first` counts prior non-sample jobs.
@@ -4755,6 +4827,7 @@ final class AppStore: ObservableObject {
                         occurrenceCount: rule.occurrenceCount,
                         nextDueDate: rule.nextDueDate),
                     cadence: RecurrenceCadence(rawValue: rule.cadence) ?? .monthly,
+                    anchorDay: NativeRecurringInvoices.anchorDay(rule),
                     through: resolvedToday,
                     calendar: calendar)
             }
@@ -7896,6 +7969,10 @@ final class AppStore: ObservableObject {
             next.payload.settings = try CanonicalUIAdapters.canonical(from: updated)
         }
         try commitSnapshot(next)
+        // The server needs the business name too: booking pages, estimates
+        // and automatic emails show it. The first sync has already run here,
+        // so this is an edit of the account's settings, not a blind write.
+        if let saved = next.payload.settings { enqueueSettingsUpsert(saved) }
     }
 
     private func commitStartingPoint(_ document: NativeOnboardingDocument) throws {
@@ -9411,6 +9488,9 @@ final class AppStore: ObservableObject {
         // Phase 25 spec §6.3: customer decisions this pull brought move the
         // job's status and apply an approved option selection.
         reconcileEstimateDecisions()
+        // An online or autopay payment arrives through this pull, not
+        // through a payment the owner records here.
+        advanceJobsForPaidInvoices()
         // Fix round 2 (G5): a pull can resurrect a Square token from another
         // device's (or an old RN build's) settings blob; heal it locally and
         // queue the cleaned blob. A no-op when nothing needs scrubbing.
@@ -11006,7 +11086,7 @@ final class AppStore: ObservableObject {
         "workDayEnd", "workDays", "appointmentMinutes", "bufferMinutes",
         "invoicePrefix", "invoiceStart", "autoOutreachEnabled", "autoSendEmailEnabled",
         "appointmentRemindersEnabled", "appointmentConfirmTemplate", "onMyWayTemplate",
-        "estimateFollowUpsEnabled", "autoInvoiceOnComplete", "bookingEnabled",
+        "estimateFollowUpsEnabled", "autoInvoiceOnComplete", "autoEmailInvoiceOnComplete", "bookingEnabled",
         "bookableSlotsEnabled", "reviewRequestEnabled", "googleReviewLink",
         "reviewRequestDelayHours", "reviewRequestTemplate", "appearance"
     ]

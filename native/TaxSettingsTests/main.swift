@@ -146,8 +146,8 @@ private func testTaxWindowAndCopy() {
     expect(card.staleRatesNote == nil, "rates are known for 2026")
     expect(card.yearToDateText.hasSuffix(" for the year so far"), "YTD line formats money and labels the year")
     expectEqual(card.disclaimer, "Estimate only — not tax advice. Assumes net profit under $200k.", "disclaimer")
-    expectEqual(card.mileageDisclosure, "Mileage from this device's trip log (2 trips this year) — not synced.", "disclosure plural")
-    expectEqual(NativeTaxBreakdownCopy.mileageDisclosure(tripCount: 1), "Mileage from this device's trip log (1 trip this year) — not synced.", "disclosure singular")
+    expectEqual(card.mileageDisclosure, "Mileage from your trip log (2 trips this year).", "disclosure plural")
+    expectEqual(NativeTaxBreakdownCopy.mileageDisclosure(tripCount: 1), "Mileage from your trip log (1 trip this year).", "disclosure singular")
 
     let configured = NativeTaxBreakdown.make(summary: mileage, values: values)
     expect(configured.vehiclePrompt == nil, "no vehicle prompt once chosen")

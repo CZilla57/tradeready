@@ -978,6 +978,10 @@ struct JobEditor: View {
                             TextField("0", value: $job.laborHours, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                         }
                         CurrencyField(title: "Hourly rate", value: $job.laborRate)
+                        if job.estimateTotal > 0, let breakEven = store.breakEvenPrice(for: job), job.estimateTotal < breakEven {
+                            Label("This is below your break-even price of \(breakEven.currency) for this job.", systemImage: "exclamationmark.triangle")
+                                .font(.footnote).foregroundStyle(Color.tradeWarningText)
+                        }
                     }
                 }
                 Section {

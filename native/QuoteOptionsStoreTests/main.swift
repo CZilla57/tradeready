@@ -601,6 +601,86 @@ func testReviewOptionsOwnTheJobPrice() throws {
     expectEqual(addOns.filter { $0.id == "qa_sheet_once" }.count, 1, "add-on: under the sheet's id")
 }
 
+// MARK: - Readiness review (2026-12-28)
+
+/// Settings say "Defaults prefill new estimates": a new job must be priced
+/// with the owner's markup, overhead and margin, not at cost.
+@MainActor
+func testNewJobUsesPricingDefaults() {
+    let h = Harness(tag: "pricing-defaults")
+    defer { h.cleanup() }
+    h.store.settings.laborRate = 85
+    h.store.settings.materialMarkup = 25
+    h.store.settings.overheadPercent = 15
+    h.store.settings.marginPercent = 20
+    let job = Job(customerName: "Dana", title: "Water heater", laborRate: 85)
+    expect(h.store.upsert(job), "pricing defaults: the job saves")
+    let saved = h.job(job.id)
+    expect(saved?.materialMarkup == 25 && saved?.overhead == 15 && saved?.margin == 20,
+           "pricing defaults: the saved job carries the Settings defaults")
+    var draft = h.store.jobPricingDraft(jobID: job.id)
+    draft?.laborHours = 10
+    // 850 labor + 15% overhead = 977.50; at a 20% margin = 1221.875.
+    let total = draft.map { NSDecimalNumber(decimal: PricingEngine.calculate($0.input).total).doubleValue } ?? 0
+    expect(abs(total - 1221.88) < 0.011, "pricing defaults: 10 h at $85 is $1,221.88, got \(total)")
+
+    // A typed total below the job's costs is flagged; labor + overhead = 977.50.
+    var typed = job
+    typed.laborHours = 10
+    let breakEven = h.store.breakEvenPrice(for: typed) ?? 0
+    expect(abs(breakEven - 977.5) < 0.011, "break-even: labor plus overhead, got \(breakEven)")
+    expect(h.store.breakEvenPrice(for: job) == nil, "break-even: nothing to cost, no warning")
+}
+
+/// Settings a new account starts with, and the auto-email switch.
+@MainActor
+func testNewAccountReminderAndEmailSettings() {
+    let h = Harness(tag: "settings-defaults")
+    defer { h.cleanup() }
+    h.store.settings.businessName = "Delta Plumbing"
+    func saved() -> Canonical.Settings? {
+        (try? Canonical.SnapshotRepository(primaryURL: h.dir.appendingPathComponent("store.json")).load())??.snapshot.payload.settings
+    }
+    expectEqual(saved()?.rules.map(\.days), [1, 7], "reminders: a new account reminds at 1 and 7 days")
+    expect(saved()?.laborCostRate == nil, "owner labor: unset, so profit says it is before paying yourself")
+    expectEqual(saved()?.autoEmailInvoiceOnComplete, false, "auto-email: off until the owner turns it on")
+    h.store.settings.autoEmailInvoiceOnComplete = true
+    expectEqual(saved()?.autoEmailInvoiceOnComplete, true, "auto-email: the switch saves")
+}
+
+/// An online payment reaches the app through a pull; the job must follow.
+@MainActor
+func testOnlinePaymentAdvancesJob() async throws {
+    let h = Harness(tag: "online-payment")
+    defer { h.cleanup() }
+    var job = Job(customerName: "Dana", title: "Repair", status: .invoiced, estimateTotal: 300)
+    let invoice = Invoice(customer: "Dana", number: "INV-ONLINE", amount: 300)
+    job.invoiceId = invoice.id
+    h.store.upsert(invoice)
+    expect(h.store.upsert(job), "online payment: the job saves")
+    _ = await h.coordinator.sync(trigger: .manual)
+    expect(h.queueKeys().isEmpty, "online payment: the baseline reached the server")
+
+    // The Stripe webhook books the payment on the server's invoice.
+    let stored = h.store.canonicalInvoices.first { $0.id == invoice.id }
+    guard case var .object(fields) = try JSONDecoder().decode(Canonical.JSONValue.self, from: JSONEncoder().encode(stored))
+    else { expect(false, "online payment: the invoice encodes"); return }
+    fields["paid"] = .bool(true)
+    fields["payments"] = .array([.object([
+        "id": .string("stripe_cs_1"), "amount": .number(300), "date": .string("2026-12-01"), "method": .string("stripe"),
+    ])])
+    let webhook = NativeSupabaseMutationPushService(
+        supabaseURL: Harness.supabaseURL, publishableKey: "publishable-key", allowsWrites: true, loader: h.server)
+    _ = try await webhook.push(
+        sessionBytes: Harness.session, expectedUserSubject: Harness.subject,
+        items: [.init(table: "invoices", op: .upsert, recordId: invoice.id, payload: .object(fields), ts: "2026-12-01T00:00:00.000Z")])
+
+    _ = await h.coordinator.sync(trigger: .manual)
+    expectEqual(h.store.jobs.first { $0.id == job.id }?.status, .paid, "online payment: the job moves to Paid")
+    expectEqual(h.queuedJob(job.id)?.status ?? h.serverJob(job.id)?.status, "paid", "online payment: the change syncs")
+    expectEqual(h.store.advanceJobsForPaidInvoices(), 0, "online payment: a second run changes nothing")
+}
+
 // MARK: - Main
 
 @main
@@ -614,6 +694,9 @@ struct QuoteOptionsStoreTests {
         try await testReviewCustomerChoiceSurvivesEditsAfterSending()
         try await testReviewDeclineThenApprove()
         try testReviewOptionsOwnTheJobPrice()
+        testNewJobUsesPricingDefaults()
+        testNewAccountReminderAndEmailSettings()
+        try await testOnlinePaymentAdvancesJob()
         if failures == 0 {
             print("PASS: quote-options store tests (\(checks) checks)")
         } else {

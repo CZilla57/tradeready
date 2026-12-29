@@ -85,6 +85,7 @@ enum NativeRecurringJobs {
                 let advanced = RecurrenceRules.nextDate(
                     after: rule.nextDueDate,
                     cadence: cadence,
+                    anchorDay: anchorDay(rule),
                     calendar: calendar
                 )
                 // A non-advancing step would spin forever (the JS engine has
@@ -115,6 +116,13 @@ enum NativeRecurringJobs {
     static func todayString(from date: Date = Date(), calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// The day the schedule started on, when it was 29-31. Rules saved before
+    /// it was recorded have none.
+    static func anchorDay(_ rule: Canonical.RecurringJob) -> Int? {
+        guard case let .number(day)? = rule.preservation.unknownFields[RecurrenceRules.anchorDayKey] else { return nil }
+        return NSDecimalNumber(decimal: day).intValue
     }
 
     private static func dedupeKey(ruleID: String, occurrence: Int) -> String {

@@ -95,7 +95,7 @@ struct NativeCustomerPortalView: View {
                             .lineLimit(1)
                             .accessibilityLabel("Public portal link \(url.absoluteString)")
                     }
-                } else if localDisplay.token != nil {
+                } else if localDisplay.token != nil, status?.enabled != false {
                     Text("The saved link is stale or unverified — refresh its status before sharing. A stale token is never shared.")
                         .font(.caption).foregroundStyle(Color.tradeWarningText)
                         .accessibilityLabel("Saved link is stale or unverified. Refresh before sharing.")
@@ -196,6 +196,7 @@ struct NativeCustomerPortalView: View {
         if shareURL != nil { return (status?.enabled ?? false) ? "Published" : "Link ready" }
         if status == nil { return "Unavailable" }
         if localDisplay.token == nil { return serverHasLinkWithoutLocalCopy ? "Link not on this device" : "No link yet" }
+        if status?.enabled == false { return "Turned off" }
         return "Needs recovery"
     }
 
@@ -213,6 +214,7 @@ struct NativeCustomerPortalView: View {
                 ? "A link exists on the server but this device has no copy of it. Replace it to get a link you can share."
                 : "Create a link to let this customer access their portal."
         }
+        if status?.enabled == false { return "This customer can't open their portal until you turn the link back on." }
         return "The saved copy no longer matches the server. Rotate with confirmation to recover — never share the stale copy."
     }
 
@@ -254,6 +256,8 @@ struct NativeCustomerPortalView: View {
 
                 if reconciled.tokenValid, reconciled.enabled, shareURL != nil, clearMessage == false {
                     setMessage("Verified against the server.", error: false)
+                } else if reconciled.enabled == false, localDisplay.token != nil {
+                    setMessage("The link is turned off. Turn it on to share it again.", error: false)
                 } else if reconciled.tokenValid == false, localDisplay.token != nil {
                     setMessage("The saved link is stale. Rotate with confirmation to recover.", error: false)
                 } else if reconciled.tokenValid == false, localDisplay.token == nil {

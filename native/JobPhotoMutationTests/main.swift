@@ -1,3 +1,5 @@
+import ImageIO
+import CoreGraphics
 import Foundation
 
 @main
@@ -165,6 +167,19 @@ struct JobPhotoMutationTests {
         } catch NativeJobPhotoImportError.recordNotFound {
             expect(true, "double delete reports not found")
         }
+
+        // A library photo that isn't a JPEG (HEIC on iPhone; TIFF here) keeps
+        // the way it was held: orientation 6 turns 40x20 pixels into 20x40.
+        let context = CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        let tiff = NSMutableData()
+        let writer = CGImageDestinationCreateWithData(tiff, "public.tiff" as CFString, 1, nil)!
+        CGImageDestinationAddImage(writer, context.makeImage()!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+        expect(CGImageDestinationFinalize(writer), "rotated photo fixture")
+        let upright = NativeJobPhotoImport.normalizedJPEGBytes(from: tiff as Data)
+            .flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+            .flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+        expect(upright?.width == 20 && upright?.height == 40, "a rotated library photo is saved upright")
 
         if failures > 0 {
             print("\(failures) job photo mutation test(s) failed")

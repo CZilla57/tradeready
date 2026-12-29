@@ -196,7 +196,7 @@ private func testGroqSuccessAndHeaders() async {
     expectEqual(loader.lastRequest?.url?.absoluteString, "https://api.groq.com/openai/v1/chat/completions", "posts to the Groq chat-completions endpoint")
     expectEqual(loader.lastRequest?.value(forHTTPHeaderField: "Authorization"), "Bearer gsk-secret", "sends the key as a bearer token")
     let body = jsonBody(loader.lastRequest)
-    expectEqual(body?["model"] as? String, "llama-3.1-8b-instant", "uses the named Groq model constant")
+    expectEqual(body?["model"] as? String, "openai/gpt-oss-20b", "uses the named Groq model constant")
     expectEqual(body?["max_tokens"] as? Int, 600, "caps max_tokens at 600")
     let sentMessages = body?["messages"] as? [[String: String]]
     expectEqual(sentMessages?.first?["role"], "system", "prepends the system prompt as a system message")
@@ -580,20 +580,22 @@ private func testGenericSenderPerProvider() async {
     } catch { }
 }
 
-/// The Groq request body is exactly today's: model, messages, max_tokens,
-/// temperature, and nothing else.
+/// The Groq request body: model, messages, max_tokens, temperature, and the
+/// two settings that keep GPT-OSS's reasoning short and hidden.
 private func testGroqBodyUnchanged() async {
     let loader = FakeLoader()
     loader.responseData = Data("{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}".utf8)
     let transport = NativeCoachTransport(backendBaseURL: nil, loader: loader)
     _ = try? await transport.sendGroq(messages: messages(2), systemPrompt: "SYS", apiKey: "gsk-x")
     let expected: [String: Any] = [
-        "model": "llama-3.1-8b-instant",
+        "model": "openai/gpt-oss-20b",
         "messages": [["role": "system", "content": "SYS"], ["role": "user", "content": "msg-0"], ["role": "assistant", "content": "msg-1"]],
         "max_tokens": 600,
         "temperature": 0.7,
+        "reasoning_effort": "low",
+        "reasoning_format": "hidden",
     ]
-    expect(NSDictionary(dictionary: jsonBody(loader.lastRequest) ?? [:]).isEqual(to: expected), "Groq request body is identical to the pre-generalization body")
+    expect(NSDictionary(dictionary: jsonBody(loader.lastRequest) ?? [:]).isEqual(to: expected), "Groq request body is exactly these fields")
     expectEqual(loader.lastRequest?.value(forHTTPHeaderField: "Content-Type"), "application/json", "Groq Content-Type unchanged")
 }
 

@@ -94,7 +94,7 @@ enum NativeAIProvider: String, CaseIterable, Sendable {
         case .xai: return "grok-4.20-0309-non-reasoning"
         case .deepseek: return "deepseek-flash"
         case .kimi: return "kimi-k2.6"
-        case .groq: return "llama-3.1-8b-instant"
+        case .groq: return "openai/gpt-oss-20b"
         case .openrouter: return "openrouter/auto"
         }
     }
@@ -162,7 +162,11 @@ enum NativeAIProvider: String, CaseIterable, Sendable {
             return ["reasoning_effort": .string("none")]
         case .deepseek, .kimi:
             return ["thinking": .object(["type": .string("disabled")])]
-        case .anthropic, .xai, .groq, .openrouter:
+        case .groq:
+            // GPT-OSS always reasons: keep it short and out of the reply, as
+            // the Worker's ai-chat does.
+            return ["reasoning_effort": .string("low"), "reasoning_format": .string("hidden")]
+        case .anthropic, .xai, .openrouter:
             return [:]
         }
     }

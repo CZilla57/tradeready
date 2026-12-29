@@ -448,6 +448,15 @@ private struct NativeRecurringInvoiceEditor: View {
             set: { amount = $0 == 0 ? "" : String($0) })
     }
 
+    /// A stored YYYY-MM-DD as the start of that local day.
+    private static func date(from value: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: value)
+    }
+
     private func hydrate() {
         guard let rule else { return }
         customerId = rule.customerId
@@ -458,6 +467,7 @@ private struct NativeRecurringInvoiceEditor: View {
         cadence = RecurrenceCadence(rawValue: rule.cadence) ?? .monthly
         endCondition = RecurrenceEndCondition(rawValue: rule.endCondition) ?? .never
         endCount = rule.endCount.map(String.init) ?? ""
+        if let stored = rule.endDate, let date = Self.date(from: stored) { endDate = date }
         autoSend = rule.autoSendEnabled ?? false
         autopay = rule.autopayEnabled ?? false
     }

@@ -220,7 +220,14 @@ enum NativeJobPhotoImport {
     private static func convertFirstFrameToJPEG(_ data: Data) -> Data? {
         #if canImport(ImageIO) && canImport(UniformTypeIdentifiers)
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+              // Applies the photo's rotation (the JPEG written below carries no
+              // orientation tag, so a portrait photo would come out sideways)
+              // and caps the size, as the receipt import does.
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 2048,
+              ] as CFDictionary)
         else { return nil }
         let output = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(

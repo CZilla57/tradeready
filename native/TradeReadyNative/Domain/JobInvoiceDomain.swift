@@ -381,8 +381,9 @@ enum JobInvoiceDomain {
     /// (and everything it would drag in transitively) would break this file's
     /// standalone `swiftc` compile (see the file-level doc comment above).
     private static func currencyText(_ value: Decimal) -> String {
-        NSDecimalNumber(decimal: value).doubleValue
-            .formatted(.currency(code: "USD").precision(.fractionLength(0...2)))
+        let amount = NSDecimalNumber(decimal: value).doubleValue
+        let hasCents = (amount * 100).rounded().truncatingRemainder(dividingBy: 100) != 0
+        return amount.formatted(.currency(code: "USD").precision(.fractionLength(hasCents ? 2 : 0)))
     }
 
     private static let isoWithFractional: ISO8601DateFormatter = {

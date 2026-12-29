@@ -68,10 +68,10 @@ enum NativeTaxBreakdownCopy {
             + "reserves a little extra."
     }
 
-    /// "Mileage from this device's trip log (N trips this year) — not synced."
+    /// "Mileage from your trip log (N trips this year)."
     static func mileageDisclosure(tripCount: Int) -> String {
         let noun = tripCount == 1 ? "trip" : "trips"
-        return "Mileage from this device's trip log (\(tripCount) \(noun) this year) — not synced."
+        return "Mileage from your trip log (\(tripCount) \(noun) this year)."
     }
 }
 

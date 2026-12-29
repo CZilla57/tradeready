@@ -293,7 +293,10 @@ struct NativeScheduleSettingsView: View {
         bufferText = String(resolved.bufferMinutes)
         leadText = String(resolved.slotLeadHours)
         horizonText = String(resolved.slotWindowDays)
-        timeZoneText = resolved.timeZone ?? ""
+        // Start from this device's zone, so turning slots on doesn't ask the
+        // owner to type an IANA name.
+        timeZoneText = resolved.timeZone.flatMap { NativeAvailability.isValidIANAZone($0) ? $0 : nil }
+            ?? TimeZone.current.identifier
         slotsEnabled = resolved.bookableSlotsEnabled
         // Seed time off from the raw baseline, not the resolved projection
         // (which drops invalid entries): saving must preserve entries it
