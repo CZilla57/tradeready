@@ -49,7 +49,8 @@
 -- Rollback: `drop function if exists public.claim_booking_slot(...)` and
 -- `drop function if exists public.transition_booking(...)` — pre-adoption the
 -- Workers dual-read falls back to the legacy split path byte-identically.
--- Idempotent — safe to re-run.
+-- Idempotent — safe to re-run. BUT 20261228_booking_reschedule_slot.sql replaces
+-- transition_booking: after re-running this file, run that one again.
 --
 -- RELEASE GATE: run `supabase/verify/booking_lifecycle_rpcs.sql` first, then
 -- the competing-session proof in `supabase/verify/booking_lifecycle_concurrency.sh`

@@ -316,6 +316,8 @@ async function claimBookingSlot(env, claim) {
 // passes p_owner_id, customer path passes p_manage_token; the other is null.
 // The server merges status + exactly one history entry and preserves every
 // other blob field — callers MUST NOT whole-blob replay on this path (§2.6).
+// A resolved reschedule also answers `slot`, the committed new time, once
+// 20261228_booking_reschedule_slot.sql is applied.
 async function transitionBooking(env, step) {
   return callBookingRpc(env, 'transition_booking', {
     p_request_id: step.request_id,

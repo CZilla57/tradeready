@@ -4,7 +4,10 @@
 // valid request id belonging to another user is indistinguishable from an
 // unknown id (no oracle). Both actions free the reservation:
 //   resolve_reschedule — the owner has re-scheduled the job in the app (the
-//     job's own schedule is the busy-ness truth now) → status confirmed.
+//     job's own schedule is the busy-ness truth now) → status confirmed. The
+//     RPC moves the booking's slot to the job's schedule in the same
+//     transaction (20261228_booking_reschedule_slot.sql) and returns it; the
+//     customer is emailed that time, never one read from this request's body.
 //   decline — owner rejects/cancels the booking → status declined + a
 //     plain-wording email to the customer when an address is on file.
 
@@ -13,15 +16,19 @@ const {
   patchBookingRequest,
   updateReservationStatus,
   transitionBooking,
+  fetchSettingsData,
   fetchJobRowForProof,
   proofMatchesJob,
 } = require('./store.js');
 
 const SENDER = 'TradeReady <leads@gettradereadyapp.com>';
+const BOOKING_MANAGE_PAGE = 'https://gettradereadyapp.com/booking.html';
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const TRANSITIONS = {
-  resolve_reschedule: { from: ['reschedule_requested'], to: 'confirmed', email: false },
-  decline: { from: ['booked', 'confirmed', 'reschedule_requested'], to: 'declined', email: true },
+  resolve_reschedule: { from: ['reschedule_requested'], to: 'confirmed', email: 'reschedule' },
+  decline: { from: ['booked', 'confirmed', 'reschedule_requested'], to: 'declined', email: 'decline' },
 };
 
 function buildDeclineEmail({ to, request }) {
@@ -38,6 +45,60 @@ function buildDeclineEmail({ to, request }) {
       ``,
       `— TradeReady, on behalf of the business`,
     ].join('\n'),
+  };
+}
+
+// Owner-local labels, formatted from the slot's own date and time strings so
+// no server or viewer timezone can shift them (same rule as booking.html).
+function slotDateLabel(date) {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+    timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+  });
+}
+
+function slotTimeLabel(time) {
+  const h = Number(time.slice(0, 2));
+  return `${h % 12 === 0 ? 12 : h % 12}:${time.slice(3)} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+
+function sameTime(a, b) {
+  return !!a && !!b && a.date === b.date && a.start === b.start;
+}
+
+// `slot` is the committed slot the RPC returned. An owner may also resolve a
+// request by keeping the original time, so the wording follows whether it moved.
+function buildRescheduleEmail({ to, request, slot, businessName }) {
+  const business = String(businessName || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const moved = !sameTime(request.slot, slot);
+  const day = slotDateLabel(slot.date);
+  const lines = [
+    `Hi ${request.name || 'there'},`,
+    ``,
+    moved
+      ? `Your appointment with ${business || 'the business'} has been moved. The new time is:`
+      : `Your appointment with ${business || 'the business'} is confirmed for its original time:`,
+    ``,
+    day,
+    `${slotTimeLabel(slot.start)} – ${slotTimeLabel(slot.end)}`,
+    `Local time at the business (${slot.timeZone})`,
+  ];
+  if (moved) {
+    lines.push(``, `If you added the old time to your calendar, please update it.`);
+  }
+  if (request.manageToken) {
+    lines.push(
+      ``,
+      `See your booking, add it to your calendar, or ask for a different time:`,
+      `${BOOKING_MANAGE_PAGE}?m=${encodeURIComponent(request.manageToken)}`
+    );
+  }
+  lines.push(``, `— TradeReady, on behalf of ${business || 'the business'}`);
+  return {
+    from: SENDER,
+    to,
+    subject: `Your appointment is ${moved ? 'now' : 'confirmed for'} ${day} at ${slotTimeLabel(slot.start)}`,
+    text: lines.join('\n'),
   };
 }
 
@@ -113,11 +174,14 @@ async function respondCore(env, { userId, requestId, action, nowMs, scheduleProo
         console.error('[booking/respond] transition failed:', stepped.out.error);
         return { status: 500, body: { error: 'Database error' } };
       }
-      // Exactly-once customer email per COMMITTED decline: 409 replays return
-      // before this point (no write, no email), so a retried POST cannot send
-      // a duplicate native notification email. 8.07 maps a 409 whose echoed
-      // status equals the intended target to success.
-      if (t.email) await sendDeclineEmail(env, row.data);
+      // Exactly-once customer email per COMMITTED transition: 409 replays
+      // return before this point (no write, no email), so a retried POST
+      // cannot send a duplicate native notification email. 8.07 maps a 409
+      // whose echoed status equals the intended target to success.
+      if (t.email === 'decline') await sendDeclineEmail(env, row.data);
+      if (t.email === 'reschedule') {
+        await sendRescheduleEmail(env, { userId, request: row.data, slot: stepped.out.slot, verified: !!proof });
+      }
       return { status: 200, body: { ok: true, status: t.to } };
     }
     // Function not deployed yet: legacy split path below, byte-identical to
@@ -157,22 +221,56 @@ async function respondCore(env, { userId, requestId, action, nowMs, scheduleProo
     return { status: 500, body: { error: 'Database error' } };
   }
 
-  if (t.email) await sendDeclineEmail(env, row.data);
+  // This path predates the RPCs and cannot move the slot atomically, so a
+  // resolve here sends no email: the booking page still shows the old time.
+  if (t.email === 'decline') await sendDeclineEmail(env, row.data);
 
   return { status: 200, body: { ok: true, status: t.to } };
 }
 
-// Decline email transport: fire-and-forget, at most once per committed
-// decline (the caller guarantees single execution). No address on file or no
-// Resend key → silent success; a failed send is logged, never retried here
-// (retrying a send after an unknown outcome could duplicate the email).
 async function sendDeclineEmail(env, request) {
+  if (!request.email) return;
+  await sendCustomerEmail(env, buildDeclineEmail({ to: request.email, request }));
+}
+
+// Only ever announces the slot the database committed. No usable `slot` in the
+// envelope means 20261228_booking_reschedule_slot.sql is not applied, or the
+// job has no date and start: the booking page still shows the old time, so an
+// email would contradict it. An unverified (proof-less) resolve whose slot did
+// not move may only mean the job's new time has not synced yet, so it is not
+// announced as "confirmed for its original time" either.
+async function sendRescheduleEmail(env, { userId, request, slot, verified }) {
+  if (!isUsableSlot(slot)) {
+    console.warn('[booking/respond] resolve_reschedule returned no new slot — customer not emailed');
+    return;
+  }
+  if (!verified && sameTime(request.slot, slot)) return;
   if (!request.email || !env.RESEND_API_KEY) return;
+  let businessName = '';
+  try {
+    businessName = (await fetchSettingsData(env, userId))?.businessName;
+  } catch (err) {
+    // The new time matters more than the name: send without it.
+    console.error('[booking/respond] business name fetch failed:', err.message);
+  }
+  await sendCustomerEmail(env, buildRescheduleEmail({ to: request.email, request, slot, businessName }));
+}
+
+function isUsableSlot(slot) {
+  return !!slot && DATE_RE.test(slot.date) && TIME_RE.test(slot.start) && TIME_RE.test(slot.end) && !!slot.timeZone;
+}
+
+// Customer email transport: fire-and-forget, at most once per committed
+// transition (the caller guarantees single execution). No Resend key → silent
+// success; a failed send is logged, never retried here (retrying a send after
+// an unknown outcome could duplicate the email).
+async function sendCustomerEmail(env, message) {
+  if (!env.RESEND_API_KEY) return;
   try {
     const r = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildDeclineEmail({ to: request.email, request })),
+      body: JSON.stringify(message),
     });
     if (!r.ok) throw new Error(`Resend ${r.status}`);
   } catch (err) {
@@ -191,4 +289,4 @@ function normalizeProof(p) {
   return { jobId: p.jobId, updatedAt: p.updatedAt, date: p.date, start: p.start };
 }
 
-module.exports = { respondCore, buildDeclineEmail };
+module.exports = { respondCore, buildDeclineEmail, buildRescheduleEmail };
