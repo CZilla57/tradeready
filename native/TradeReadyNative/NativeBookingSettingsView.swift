@@ -166,7 +166,7 @@ struct NativeBookingSettingsView: View {
                 : "The link is verified but currently disabled — customers cannot request work."
         }
         if authority == nil {
-            return "Could not reach the booking service. Nothing here claims a published state."
+            return "We couldn't check your booking link, so we can't tell if it's on. Check your connection and try again."
         }
         if localDisplay.token == nil {
             return serverHasLinkWithoutLocalCopy

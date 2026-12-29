@@ -270,6 +270,75 @@ struct RecurringJobTests {
                    "occurrences still start with fresh preservation")
         }
 
+        // The vectors backend-workers/tests/recurring.test.cjs also checks.
+        do {
+            func fields(_ value: Canonical.JSONValue?) -> [String: Canonical.JSONValue] {
+                if case let .object(o)? = value { return o } else { return [:] }
+            }
+            func list(_ value: Canonical.JSONValue?) -> [[String: Canonical.JSONValue]] {
+                if case let .array(a)? = value { return a.map { fields($0) } } else { return [] }
+            }
+            func text(_ value: Canonical.JSONValue?) -> String { if case let .string(s)? = value { return s } else { return "" } }
+            func int(_ value: Canonical.JSONValue?) -> Int? {
+                if case let .number(n)? = value { return NSDecimalNumber(decimal: n).intValue } else { return nil }
+            }
+            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/recurring-vectors.json")
+            let vectors = fields(try JSONDecoder().decode(Canonical.JSONValue.self, from: Data(contentsOf: url)))
+            let owner = text(vectors["ownerID"])
+            let nextDates = list(vectors["nextDates"]), ids = list(vectors["visitIDs"]), numbers = list(vectors["invoiceNumbers"])
+            expect(nextDates.count > 5 && !ids.isEmpty && !numbers.isEmpty, "the shared vectors load")
+            for v in nextDates {
+                expectEqual(RecurrenceRules.nextDate(after: text(v["from"]), cadence: RecurrenceCadence(rawValue: text(v["cadence"]))!,
+                                                     anchorDay: int(v["anchorDay"]), calendar: utcCalendar),
+                            text(v["expected"]), "vector: \(text(v["from"])) \(text(v["cadence"]))")
+            }
+            for v in ids {
+                expectEqual(NativeRecurringJobs.jobID(ownerID: owner, ruleID: text(v["ruleID"]), occurrence: int(v["occurrence"])!),
+                            text(v["expected"]), "vector: visit id")
+            }
+            for v in numbers {
+                guard case let .array(existing)? = v["existing"] else { expect(false, "vector: existing numbers"); continue }
+                let options = InvoiceNumberOptions(prefix: v["prefix"].map { text($0) }, startingNumber: int(v["start"]).map(Double.init))
+                expectEqual(InvoiceNumberRules.nextNumber(existingNumbers: existing.map { $0 == .null ? nil : text($0) }, options: options),
+                            text(v["expected"]), "vector: invoice number")
+            }
+            let visit = fields(vectors["visit"])
+            let visitRule = try JSONDecoder().decode(Canonical.RecurringJob.self, from: JSONEncoder().encode(visit["rule"]))
+            let made = NativeRecurringJobs.generate(
+                rules: [visitRule], jobs: [], today: text(visit["today"]),
+                makeJobID: { NativeRecurringJobs.jobID(ownerID: owner, ruleID: $0, occurrence: $1) }, calendar: utcCalendar).newJobs
+            expectEqual(made.count, 1, "vector: one visit is due")
+            let encoded = try JSONDecoder().decode(Canonical.JSONValue.self, from: JSONEncoder().encode(made[0]))
+            expectEqual(fields(encoded).filter { $0.value != .null }, fields(visit["expected"]), "vector: the app and the server build the same visit")
+        }
+
+        // Through the date the server covered, a missing visit is one the
+        // owner deleted: the rule moves on and nothing is created.
+        do {
+            var covered = try rule(nextDueDate: "2026-07-08")
+            covered.preservation.unknownFields["visitPlan"] = .object(["through": .string("2026-07-15"), "key": .string("k")])
+            let result = run(rules: [covered], today: "2026-07-22")
+            expectEqual(result.newJobs.map { $0.scheduledDate ?? "" }, ["2026-07-22"], "only visits past the server's date are created")
+            expectEqual(result.newJobs.compactMap(\.occurrenceNumber), [4], "the covered visits keep their numbers")
+            expectEqual(result.updatedRules[0].nextDueDate, "2026-07-29", "the rule still advances")
+        }
+
+        // Resuming skips the dates that passed, and they don't use up a limit.
+        do {
+            var paused = try rule(endCondition: "count", endCount: 5, nextDueDate: "2026-07-08", isActive: false)
+            paused.preservation.unknownFields["visitPlan"] = .object(["through": .null])
+            let resumed = NativeRecurringJobs.resumed(paused, jobs: [try existingJob(occurrence: 3)], today: "2026-07-29", calendar: utcCalendar)
+            expect(resumed.isActive, "resumed: active")
+            expectEqual(resumed.nextDueDate, "2026-07-29", "resumed: today's visit is still due")
+            expectEqual(resumed.occurrenceCount, 4, "resumed: skipped dates keep their numbers")
+            expectEqual(resumed.endCount, 7, "resumed: two skipped visits don't count, the one kept on the calendar does")
+            expect(resumed.preservation.unknownFields["visitPlan"] == nil, "resumed: the server works it out again")
+            let soon = NativeRecurringJobs.resumed(paused, jobs: [], today: "2026-07-02", calendar: utcCalendar)
+            expectEqual(soon.nextDueDate, "2026-07-08", "resumed before the next date: nothing is skipped")
+            expectEqual(soon.endCount, 5, "resumed before the next date: same limit")
+        }
+
         if failures == 0 {
             print("RecurringJobTests: PASS")
         } else {

@@ -8,6 +8,7 @@
 import { runReminders } from '../../lib/sendReminders.js';
 import { runInvoiceEmails } from '../../lib/sendInvoiceEmails.js';
 import { runAutopayCharges } from '../../lib/autopay/runAutopayCharges.js';
+import { runRecurring } from '../../lib/recurring/runRecurring.js';
 
 export async function cronSendRemindersHandler(c) {
   // Fail closed with a log if the secret is unset (misconfiguration); 401 on a
@@ -89,5 +90,23 @@ export async function cronRunAutopayHandler(c) {
   } catch (err) {
     console.error('[run-autopay] fatal', err.message);
     return c.json({ error: 'Autopay run failed' }, 500);
+  }
+}
+
+// GET /api/cron/run-recurring — manual-run fallback for recurring visits and
+// plan invoices, same guards as above. The PRODUCTION trigger is the */15 cron.
+export async function cronRunRecurringHandler(c) {
+  if (!c.env.CRON_SECRET) {
+    console.error('[run-recurring] CRON_SECRET not configured');
+    return c.json({ error: 'Cron not configured' }, 500);
+  }
+  if (c.req.header('authorization') !== `Bearer ${c.env.CRON_SECRET}`) {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
+  try {
+    return c.json(await runRecurring(c.env), 200);
+  } catch (err) {
+    console.error('[run-recurring] fatal', err.message);
+    return c.json({ error: 'Recurring run failed' }, 500);
   }
 }

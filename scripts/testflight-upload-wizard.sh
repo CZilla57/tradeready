@@ -202,7 +202,7 @@ finish() {
 # Connect API key details at prompts (no `export` needed) and then runs
 # native/phase-12-testflight-upload.sh --execute --i-am-the-owner with them.
 # The .p8 private key is never read or printed; only its path is passed.
-# Non-secret values (key ID, issuer ID, .p8 path, Sentry DSN) are remembered in
+# Non-secret values (key ID, issuer ID, .p8 path, Sentry DSN, PostHog key) are remembered in
 # ~/.tradeready-testflight.env (mode 0600, outside the repo) so re-runs are
 # mostly Enter.
 
@@ -221,7 +221,7 @@ trim_path() {
 
 run_wizard() {
 
-TOTAL_STAGES=6
+TOTAL_STAGES=7
 
 banner "TradeReady → TestFlight upload"
 
@@ -230,8 +230,8 @@ stage "Which build"
 cd "$REPO_ROOT"
 say "This uploads the native app from: $REPO_ROOT"
 note "Branch: $(git rev-parse --abbrev-ref HEAD) @ $(git rev-parse --short HEAD)"
-ask APP_VERSION "Version (Enter for 2.0.0):"; APP_VERSION="${APP_VERSION:-2.0.0}"
-ask APP_BUILD "Build number (Enter for 16):"; APP_BUILD="${APP_BUILD:-16}"
+ask APP_VERSION "Version (Enter for 2.0.1):"; APP_VERSION="${APP_VERSION:-2.0.1}"
+ask APP_BUILD "Build number (Enter for 17):"; APP_BUILD="${APP_BUILD:-17}"
 until [[ "$APP_BUILD" =~ ^[0-9]+$ ]]; do
   warn "The build number must be digits only."
   ask APP_BUILD "Build number:"
@@ -322,11 +322,30 @@ else
   warn "No DSN: this build ships with crash reporting off."
 fi
 
-# ── 5. Upload ───────────────────────────────────────────────────────────────
+# ── 5. Analytics (optional) ─────────────────────────────────────────────────
+stage "Analytics (optional)"
+say "With a PostHog project key, the app reports how it is used. Without it, analytics is off for this build."
+open_url "https://us.posthog.com/settings/project"
+step "Project settings → copy the Project API key (it starts with phc_)."
+note "Press Enter with nothing pasted to skip."
+note "If you turn this on, check that App Privacy in App Store Connect still matches what you collect."
+ask_secret TRADEREADY_POSTHOG_API_KEY "Paste the project key (hidden):"
+if [[ -n "${TRADEREADY_POSTHOG_API_KEY:-}" && "$TRADEREADY_POSTHOG_API_KEY" != phc_* ]]; then
+  warn "A project key starts with phc_. A personal key (phx_) must never go in an app. Analytics stays off for this build."
+  TRADEREADY_POSTHOG_API_KEY=""
+fi
+if [[ -n "${TRADEREADY_POSTHOG_API_KEY:-}" ]]; then
+  write_env TRADEREADY_POSTHOG_API_KEY "$TRADEREADY_POSTHOG_API_KEY"
+else
+  warn "No key: this build ships with analytics off."
+fi
+
+# ── 6. Upload ───────────────────────────────────────────────────────────────
 stage "Archive and upload"
 say "Version $APP_VERSION, build $APP_BUILD, from $(git rev-parse --short HEAD)"
 say "Key ID $ASC_KEY_ID · Issuer ${ASC_ISSUER_ID:0:8}… · key file $(basename "$KEY_PATH_OK")"
 say "Crash reporting: $([[ -n "${TRADEREADY_SENTRY_DSN:-}" ]] && echo on || echo off)"
+say "Analytics: $([[ -n "${TRADEREADY_POSTHOG_API_KEY:-}" ]] && echo on || echo off)"
 say ""
 say "This archives the app, signs it, and uploads it to App Store Connect (TestFlight)."
 note "It does not submit for App Review. It takes about 5–15 minutes."
@@ -334,6 +353,7 @@ confirm "Upload now?" || { warn "Stopped. Nothing was uploaded."; exit 1; }
 say ""
 UPLOAD_ENV=("ASC_KEY_ID=$ASC_KEY_ID" "ASC_ISSUER_ID=$ASC_ISSUER_ID" "ASC_KEY_PATH=$KEY_PATH_OK")
 [[ -n "${TRADEREADY_SENTRY_DSN:-}" ]] && UPLOAD_ENV+=("TRADEREADY_SENTRY_DSN=$TRADEREADY_SENTRY_DSN")
+[[ -n "${TRADEREADY_POSTHOG_API_KEY:-}" ]] && UPLOAD_ENV+=("TRADEREADY_POSTHOG_API_KEY=$TRADEREADY_POSTHOG_API_KEY")
 if env "${UPLOAD_ENV[@]}" \
      sh native/phase-12-testflight-upload.sh --version "$APP_VERSION" --build "$APP_BUILD" --execute --i-am-the-owner; then
   say ""
@@ -348,7 +368,7 @@ else
   exit 1
 fi
 
-# ── 6. After the upload ─────────────────────────────────────────────────────
+# ── 7. After the upload ─────────────────────────────────────────────────────
 stage "After the upload"
 say "Apple processes the build. You'll get an email when it's ready (usually 10–30 minutes)."
 open_url "https://appstoreconnect.apple.com/apps"

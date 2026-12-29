@@ -10,6 +10,7 @@
 // parameter (Workers bindings) instead of module-level process.env reads.
 
 const { createHash } = require('node:crypto');
+const { sbGetAll } = require('../autopay/store.js');
 
 function headers(env) {
   return {
@@ -149,23 +150,20 @@ function newReservationId(nowMs, randHex) {
 
 // The user's job blobs — availability recompute input. Soft-deleted rows
 // excluded; the engine itself skips terminal statuses and unscheduled jobs.
+// Every page is read: PostgREST caps one response (1000 rows by default), and
+// a job past the cap would leave its time open for a second booking.
 async function fetchJobsData(env, userId) {
-  const res = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/jobs?user_id=eq.${encodeURIComponent(userId)}&deleted=eq.false&select=data`,
-    { headers: headers(env) }
-  );
-  if (!res.ok) throw new Error(`Supabase jobs fetch ${res.status}: ${await res.text()}`);
-  return (await res.json()).map((r) => r.data);
+  const rows = await sbGetAll(env, `jobs?user_id=eq.${encodeURIComponent(userId)}&deleted=eq.false&select=id,data`);
+  return rows.map((r) => r.data);
 }
 
 // Active holds — subtracted from offers and from the reserve-time recompute.
+// Every page, for the same reason: past holds stay `booked`, so they add up.
 async function fetchActiveReservations(env, userId) {
-  const res = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/booking_reservations?user_id=eq.${encodeURIComponent(userId)}&status=eq.booked&select=slot_date,slot_start,slot_end`,
-    { headers: headers(env) }
+  return sbGetAll(
+    env,
+    `booking_reservations?user_id=eq.${encodeURIComponent(userId)}&status=eq.booked&select=id,slot_date,slot_start,slot_end`
   );
-  if (!res.ok) throw new Error(`Supabase reservations fetch ${res.status}: ${await res.text()}`);
-  return res.json();
 }
 
 // THE atomic claim (spec §6 step 4). The partial unique index

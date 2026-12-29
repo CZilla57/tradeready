@@ -48,9 +48,10 @@ enum NativeAccountingPackage {
 
     /// Recover the `YYYY-MM-DD` issue date from an invoice id's ms timestamp, or
     /// nil when the id is not a plausible timestamp. NEVER falls back to the wall
-    /// clock — an accounting export must be deterministic.
+    /// clock — an accounting export must be deterministic. A maintenance-plan
+    /// invoice carries a suffix after the timestamp (`inv<ms>_<hash>`).
     static func recoverIssueDate(_ id: String) -> String? {
-        let raw = id.hasPrefix("inv") ? String(id.dropFirst(3)) : id
+        let raw = id.hasPrefix("inv") ? String(id.dropFirst(3).prefix { $0 != "_" }) : id
         guard !raw.isEmpty, raw.allSatisfy({ $0.isASCII && $0.isNumber }), let ms = Double(raw) else { return nil }
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(secondsFromGMT: 0)!

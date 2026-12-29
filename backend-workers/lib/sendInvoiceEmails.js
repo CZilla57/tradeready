@@ -3,7 +3,8 @@
 // scheduled() trigger (*/15 cron) and the manual HTTP fallback route
 // (src/routes/cron.js) call. Emails each client-stamped auto-invoice once
 // (idempotency + audit via auto_invoice_email_log) for owners who opted in
-// (settings.autoEmailInvoiceOnComplete).
+// (settings.autoEmailInvoiceOnComplete). A send that fails is retried a few
+// times, then the owner is told (lib/emailRetry.js).
 //
 // Required bindings:
 //   SUPABASE_URL
@@ -14,12 +15,16 @@ const { selectInvoicesToAutoEmail } = require("./selectInvoicesToAutoEmail");
 const { buildInvoiceEmail } = require("./invoiceEmail");
 const { attachmentDecision, invoicePdfName } = require("./invoicePdfAttach");
 const { sbGetAll } = require("./autopay/store");
+const retry = require("./emailRetry");
 
-// Same rationale as sendReminders.js's cap: sends are one-and-done per
-// invoice, so honest volume is bounded by NEW auto-invoices in a day; 25
-// covers a solo operator's busiest day while capping the blast radius of a
-// hostile account. Counted from log rows stamped today (UTC) — the claim
-// insert defaults sent_at to now(), so pending/failed attempts count too.
+const LOG = "auto_invoice_email_log";
+const WHAT = "invoice email";
+
+// Same rationale as sendReminders.js's cap: apart from retries of a failed
+// send, each invoice is emailed once, so honest volume is bounded by NEW
+// auto-invoices in a day; 25 covers a solo operator's busiest day while
+// capping the blast radius of a hostile account. Counted from log rows stamped
+// today (UTC); every claim stamps sent_at, so pending/failed attempts count too.
 const MAX_INVOICE_EMAILS_PER_USER_PER_DAY = 25;
 
 function sbFetch(env, path, init = {}) {
@@ -34,24 +39,9 @@ function sbFetch(env, path, init = {}) {
   });
 }
 
-// Best-effort status write for an already-claimed log row. NEVER throws — a
-// failure to record status must not flip a delivered email to 'failed', abort
-// the batch, or double-count.
-async function markLog(env, logId, patch) {
-  try {
-    const r = await sbFetch(env, `auto_invoice_email_log?id=eq.${logId}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    });
-    if (!r.ok) console.error("[send-invoice-emails] status write non-2xx", logId, r.status);
-  } catch (e) {
-    console.error("[send-invoice-emails] status write threw", logId, e.message);
-  }
-}
-
-// Runs one sweep. Returns { scanned, sent, failed, capped, waitingOnPdf,
-// superseded }; throws on a fatal (whole-batch) error — callers map that to
-// a 500 / scheduled-run log.
+// Runs one sweep. Returns { scanned, sent, failed, retried, capped,
+// waitingOnPdf, superseded }; throws on a fatal (whole-batch) error — callers
+// map that to a 500 / scheduled-run log.
 //
 // Phase 24 (spec §4.10): the autopay sweep runs first in the same */15 tick
 // and hands over
@@ -61,15 +51,17 @@ async function markLog(env, logId, patch) {
 //     email, not two.
 //   - autopayByInvoice: Map invoiceId → { card, chargeOn, manageUrl } for
 //     invoices an active enrollment will charge; the email says so.
-async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvoice = new Map() } = {}) {
+async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvoice = new Map(), now = new Date() } = {}) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !env.RESEND_API_KEY) {
     throw new Error("Server misconfiguration: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY required.");
   }
 
-  const today = new Date();
+  const today = now;
+  const nowMs = now.getTime();
   let scanned = 0;
   let sent = 0;
   let failed = 0;
+  let retried = 0;
   let capped = 0;
   let waitingOnPdf = 0;
   let superseded = 0;
@@ -83,7 +75,7 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
     // enters this path — shouldAutoInvoice refuses jobs with an invoiceId.
     sbGetAll(env, "invoices?deleted=is.false&select=id,user_id,data"),
     sbGetAll(env, "settings?select=user_id,data", { key: "user_id" }),
-    sbGetAll(env, "auto_invoice_email_log?select=id,user_id,invoice_id,sent_at"),
+    sbGetAll(env, `${LOG}?select=${retry.RETRY_COLUMNS}`),
   ]);
 
   const settingsByUser = new Map((setRows || []).map((r) => [r.user_id, r.data]));
@@ -91,9 +83,14 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
   dayStart.setUTCHours(0, 0, 0, 0);
   const handledByUser = new Map();
   const todayCountByUser = new Map();
+  const dueByInvoice = new Map(); // `${user}|${invoice}` → failed row due for a retry
   for (const row of logRows || []) {
-    if (!handledByUser.has(row.user_id)) handledByUser.set(row.user_id, new Set());
-    handledByUser.get(row.user_id).add(row.invoice_id);
+    if (retry.isDue(row, nowMs)) {
+      dueByInvoice.set(`${row.user_id}|${row.invoice_id}`, row);
+    } else {
+      if (!handledByUser.has(row.user_id)) handledByUser.set(row.user_id, new Set());
+      handledByUser.get(row.user_id).add(row.invoice_id);
+    }
     const stamped = Date.parse(row.sent_at);
     if (Number.isFinite(stamped) && stamped >= dayStart.getTime()) {
       todayCountByUser.set(row.user_id, (todayCountByUser.get(row.user_id) || 0) + 1);
@@ -107,6 +104,13 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
     invByUser.get(row.user_id).push(invoice);
   }
 
+  // Owners an earlier run could not reach about an email it gave up on.
+  for (const row of logRows || []) {
+    if (!retry.alertPending(row, nowMs)) continue;
+    const invoice = (invByUser.get(row.user_id) || []).find((i) => i.id === row.invoice_id);
+    await retry.tellOwner(env, { table: LOG, row, what: WHAT, invoice, settings: settingsByUser.get(row.user_id), nowMs });
+  }
+
   for (const [userId, invoices] of invByUser) {
     const settings = settingsByUser.get(userId);
     const alreadyHandled = [...(handledByUser.get(userId) || [])];
@@ -115,9 +119,14 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
     let deferred = 0;
 
     for (const invoice of toSend) {
+      const dueKey = `${userId}|${invoice.id}`;
+      const dueRow = dueByInvoice.get(dueKey);
+      dueByInvoice.delete(dueKey); // still wanted: not dropped below
+      // A row already stamped today is already in today's count.
+      const counted = !!dueRow && Date.parse(dueRow.sent_at) >= dayStart.getTime();
       // Daily cap: everything past the ceiling waits — no log row is written,
       // so a later run picks it up (within the 7-day freshness window).
-      if (claimedToday >= MAX_INVOICE_EMAILS_PER_USER_PER_DAY) {
+      if (!counted && claimedToday >= MAX_INVOICE_EMAILS_PER_USER_PER_DAY) {
         deferred++;
         continue;
       }
@@ -126,6 +135,14 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
       // pay link this run: record the invoice as handled, send nothing.
       if (autopayHandled.has(invoice.id)) {
         try {
+          if (dueRow) {
+            const taken = await retry.claimRetry(env, LOG, dueRow, { invoice, nowMs });
+            if (taken) {
+              await sbFetch(env, `${LOG}?id=eq.${taken.id}`, { method: "PATCH", body: JSON.stringify({ status: "superseded", next_attempt_at: null }) });
+              superseded++;
+            }
+            continue;
+          }
           const supRes = await sbFetch(env, "auto_invoice_email_log?on_conflict=user_id,invoice_id", {
             method: "POST",
             headers: { Prefer: "return=representation,resolution=ignore-duplicates" },
@@ -177,52 +194,42 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
       }
 
       scanned++;
-      // Per-invoice isolation: a network throw on the claim must not abort
-      // the whole batch.
+      // Per-invoice isolation: a throw on the claim must not abort the batch.
       try {
-        // CLAIM: insert first as 'pending'. A conflict on (user_id, invoice_id)
-        // returns [] → already handled by a prior run (one-and-done), skip.
-        const claimRes = await sbFetch(env, "auto_invoice_email_log?on_conflict=user_id,invoice_id", {
-          method: "POST",
-          headers: { Prefer: "return=representation,resolution=ignore-duplicates" },
-          body: JSON.stringify({ user_id: userId, invoice_id: invoice.id, to_email: invoice.email, status: "pending" }),
+        // CLAIM first (insert, or take the failed row), then send. No row back
+        // → another run has this invoice.
+        const row = dueRow
+          ? await retry.claimRetry(env, LOG, dueRow, { invoice, nowMs })
+          : await retry.claimNew(env, LOG, { userId, invoice, nowMs });
+        if (!row) continue;
+        if (!counted) claimedToday++;
+        if (dueRow) retried++;
+
+        const outcome = await retry.sendClaimed(env, {
+          table: LOG,
+          keyPrefix: "tr-invoice-email",
+          what: WHAT,
+          row,
+          invoice,
+          settings,
+          build: () => buildInvoiceEmail({ invoice, settings, attachment, autopay: autopayByInvoice.get(invoice.id) }),
+          nowMs,
         });
-        if (!claimRes.ok) {
-          // e.g. table missing (migration not applied) or a permissions error —
-          // surface it instead of silently treating it as a duplicate.
+        if (outcome !== "sent") {
           failed++;
-          console.error("[send-invoice-emails] claim failed", invoice.id, claimRes.status, await claimRes.text());
           continue;
         }
-        const claimed = await claimRes.json().catch(() => []);
-        if (!Array.isArray(claimed) || claimed.length === 0) continue; // already claimed
-        const logId = claimed[0].id;
-        claimedToday++;
-
-        // SEND, then record the outcome via best-effort markLog (never throws).
-        try {
-          const email = buildInvoiceEmail({ invoice, settings, attachment, autopay: autopayByInvoice.get(invoice.id) });
-          const r = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-            body: JSON.stringify(email),
-          });
-          if (!r.ok) throw new Error(`Resend ${r.status}: ${await r.text()}`);
-          sent++;
-          await markLog(env, logId, { status: "sent", sent_at: new Date().toISOString() });
-          if (pdfKey && env.INVOICE_PDFS) {
-            try {
-              await env.INVOICE_PDFS.delete(pdfKey);
-            } catch (delErr) {
-              console.error("[send-invoice-emails] pdf delete failed", invoice.id, delErr.message);
-            }
+        sent++;
+        if (pdfKey && env.INVOICE_PDFS) {
+          try {
+            await env.INVOICE_PDFS.delete(pdfKey);
+          } catch (delErr) {
+            console.error("[send-invoice-emails] pdf delete failed", invoice.id, delErr.message);
           }
-        } catch (sendErr) {
-          failed++;
-          console.error("[send-invoice-emails] send failed", invoice.id, sendErr.message);
-          await markLog(env, logId, { status: "failed", error: String(sendErr.message).slice(0, 500) });
         }
       } catch (invErr) {
+        // e.g. the log table or its columns are missing (migration not
+        // applied) or a permissions error: surfaced, nothing sent.
         failed++;
         console.error("[send-invoice-emails] invoice error", invoice.id, invErr.message);
       }
@@ -234,7 +241,11 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
     }
   }
 
-  return { scanned, sent, failed, capped, waitingOnPdf, superseded };
+  // Due rows the selector no longer wants: the invoice was paid or deleted, or
+  // the owner turned the emails off.
+  for (const row of dueByInvoice.values()) await retry.dropRetry(env, LOG, row);
+
+  return { scanned, sent, failed, retried, capped, waitingOnPdf, superseded };
 }
 
 module.exports = { runInvoiceEmails, MAX_INVOICE_EMAILS_PER_USER_PER_DAY };

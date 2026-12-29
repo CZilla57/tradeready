@@ -167,9 +167,16 @@ final class InMemorySupabase: NativeInitialSyncHTTPDataLoading, NativeMutationPu
             guard case let .string(id)? = fields["id"], let data = fields["data"] else {
                 return respond(400, Data("{}".utf8), request)
             }
+            // `resolution=ignore-duplicates` (an insert-only push): an existing
+            // row, deleted ones included, is left alone and none is returned.
+            let insertOnly = (request.value(forHTTPHeaderField: "Prefer") ?? "").contains("resolution=ignore-duplicates")
+            if insertOnly, collections[table]?[id] != nil {
+                return respond(201, try Self.encode([]), request)
+            }
             collections[table, default: [:]][id] = Row(
                 id: id, userID: userID, data: data, deleted: false, updatedAt: nextStamp()
             )
+            if insertOnly { return respond(201, try Self.encode([.object(["id": .string(id)])]), request) }
         }
         return respond(201, Data("{}".utf8), request)
     }

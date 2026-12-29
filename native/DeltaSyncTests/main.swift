@@ -200,6 +200,39 @@ struct DeltaSyncTests {
         expect(isolated.cursor.tables["jobs"] == "2026-09-08T12:00:00.000Z", "sibling tables still advance")
         expect((isolated.snapshot.payload.jobs ?? []).contains { $0.id == "j2" }, "sibling tables still merge")
 
+        // --- One unreadable record is set aside; its table still syncs ------
+        func jobsPull(_ rows: [Canonical.JSONValue], _ cursor: Canonical.NativeSyncCursor) async throws -> NativeDeltaPullOutcome {
+            try await NativeSupabaseInitialSyncService(
+                supabaseURL: supabaseURL, publishableKey: "publishable-key",
+                loader: DeltaLoader { table($0) == "jobs" ? (200, try encodeRows(rows)) : (200, Data("[]".utf8)) }
+            ).pullDelta(sessionBytes: session, expectedUserSubject: subject, localSnapshot: localSnapshot, cursor: cursor)
+        }
+        let incomplete = Canonical.JSONValue.object(["id": .string("j1")])
+        let mislabelled = jobData(id: "other", title: "Wrong id")
+        let aside = try await jobsPull([
+            row(id: "j1", data: incomplete, updatedAt: "2026-09-10T10:00:00.000Z"),
+            row(id: "j3", data: mislabelled, updatedAt: "2026-09-10T10:01:00.000Z"),
+            row(id: "j2", data: jobData(id: "j2", title: "Fresh"), updatedAt: "2026-09-10T10:02:00.000Z"),
+            row(id: "j4", data: .null, updatedAt: "2026-09-10T10:03:00.000Z", deleted: true)
+        ], .empty())
+        expect(aside.failedTables.isEmpty, "an unreadable record does not fail its table")
+        expect(aside.cursor.setAside == ["jobs": ["j1", "j3"]], "unreadable records are listed; a tombstone needs no data")
+        expect(aside.cursor.tables["jobs"] == "2026-09-10T10:03:00.000Z", "the watermark moves past them")
+        expect(aside.snapshot.payload.jobs?.map { "\($0.id) \($0.title)" } == ["j1 Old title", "j2 Fresh"],
+               "readable records load, and the copy already here is untouched")
+        let quiet = try await jobsPull([], aside.cursor)
+        expect(quiet.cursor.setAside == ["jobs": ["j1", "j3"]], "a pull that does not return them keeps them listed")
+        let repaired = try await jobsPull([
+            row(id: "j1", data: jobData(id: "j1", title: "Repaired"), updatedAt: "2026-09-11T10:00:00.000Z"),
+            row(id: "j3", data: .null, updatedAt: "2026-09-11T10:01:00.000Z", deleted: true)
+        ], aside.cursor)
+        expect(repaired.cursor.setAside == nil, "a record that is readable again, or deleted, leaves the list")
+        expect(repaired.snapshot.payload.jobs?.first?.title == "Repaired", "…and loads")
+        var unmarked = aside.cursor
+        unmarked.tables["jobs"] = nil
+        let reread = try await jobsPull([row(id: "j1", data: incomplete, updatedAt: "2026-09-10T10:00:00.000Z")], unmarked)
+        expect(reread.cursor.setAside == ["jobs": ["j1"]], "reading the whole table again rebuilds the list")
+
         // --- An ownership violation isolates that table (fail-closed) -------
         let ownershipLoader = DeltaLoader { request in
             table(request) == "jobs"

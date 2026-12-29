@@ -16,6 +16,8 @@ private let renderNow = Date(timeIntervalSince1970: 1_788_000_000) // 2026-08-27
 // Issue date: timestamp IDs supply it, legacy IDs fall back to render date.
 let stamped = NativeInvoicePDFDocument.issueDate(forInvoiceID: "inv1756000000000", now: renderNow)
 expect(Calendar(identifier: .gregorian).component(.year, from: stamped) == 2025, "timestamp id recovers the issue date")
+expect(NativeInvoicePDFDocument.issueDate(forInvoiceID: "inv1756000000000_0a1b2c3d4e5f6071", now: renderNow) == stamped,
+       "a maintenance-plan id recovers the issue date")
 let legacy = NativeInvoicePDFDocument.issueDate(forInvoiceID: "1-seed", now: renderNow)
 expect(legacy == renderNow, "legacy id falls back to the render date")
 let implausible = NativeInvoicePDFDocument.issueDate(forInvoiceID: "inv42", now: renderNow)

@@ -38,10 +38,22 @@ function hasCampaignCode(request) {
   return typeof request.campaignCode === 'string' && request.campaignCode !== '';
 }
 
+// More work asked for from the customer portal: an existing customer, not a
+// new lead from the booking link.
+function isPortalRequest(request) {
+  return request.source === 'portal';
+}
+
+function requestTitle(request) {
+  if (request.kind === 'booked') return 'New booked appointment';
+  return isPortalRequest(request) ? 'New work request' : 'New quote request';
+}
+
 function buildBookingEmail({ to, request }) {
   // Accurate status wording (Phase 11 spec §2 Phase C): a slot booking is a
   // confirmed appointment on the calendar, not a quote request.
   const booked = request.kind === 'booked' && request.slot;
+  const portal = isPortalRequest(request);
   const closing = booked
     ? `The slot is held for them. Open TradeReady to see it on your calendar.`
     : `Open TradeReady to see the new lead in Jobs.`;
@@ -60,13 +72,13 @@ function buildBookingEmail({ to, request }) {
         ``,
       ]
     : [
-        `New quote request via your booking link:`,
+        portal ? `One of your customers asked for more work from their customer portal:` : `New quote request via your booking link:`,
         ``,
         `Name: ${request.name}`,
         `Phone: ${request.phone || '-'}`,
         `Email: ${request.email || '-'}`,
         `Address: ${request.address || '-'}`,
-        `Preferred timing: ${request.preferredTiming || '-'}`,
+        ...(portal ? [] : [`Preferred timing: ${request.preferredTiming || '-'}`]),
         ``,
         `What they need:`,
         request.details,
@@ -78,7 +90,7 @@ function buildBookingEmail({ to, request }) {
   return {
     from: SENDER,
     to,
-    subject: `${booked ? 'New booked appointment' : 'New quote request'} from ${sanitizeSubjectPart(request.name)}`.slice(0, 120),
+    subject: `${booked ? 'New booked appointment' : requestTitle({ ...request, kind: undefined })} from ${sanitizeSubjectPart(request.name)}`.slice(0, 120),
     text: lines.join('\n'),
   };
 }
@@ -115,7 +127,7 @@ async function notifyOwner(env, { userId, settingsData, request }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           to: token,
-          title: request.kind === 'booked' ? 'New booked appointment' : 'New quote request',
+          title: requestTitle(request),
           body:
             request.kind === 'booked' && request.slot
               ? `${request.name} — ${request.slot.date} at ${request.slot.start}`
@@ -133,9 +145,17 @@ async function notifyOwner(env, { userId, settingsData, request }) {
 const UPDATE_TITLES = {
   request_reschedule: 'Reschedule requested',
   cancel: 'Booking cancelled',
+  // Asked for from the customer portal: nothing has changed until the owner
+  // acts, so a cancellation is a request here.
+  portal_reschedule: 'Reschedule requested',
+  portal_cancel: 'Cancellation requested',
   // Phase 32: a customer asked for an updated version of an expired estimate.
   quote_update: 'Updated estimate requested',
 };
+
+// Rows whose own details line already names the job or estimate (and carries
+// the customer's note).
+const DETAILED_EVENTS = new Set(['quote_update', 'portal_reschedule', 'portal_cancel']);
 
 /**
  * Owner alert for a CUSTOMER action on an existing booking (Phase 11 D1).
@@ -150,9 +170,9 @@ async function notifyOwnerUpdate(env, { userId, settingsData, request, event, no
   try {
     const to = await fetchOwnerEmail(env, userId);
     if (to && env.RESEND_API_KEY) {
-      // A quote-update row's details name the estimate (and carry the note),
-      // so an owner with several open estimates knows which one.
-      const details = event === 'quote_update' && typeof request.details === 'string' ? request.details : '';
+      // e.g. a quote update names the estimate, so an owner with several open
+      // estimates knows which one.
+      const details = DETAILED_EVENTS.has(event) && typeof request.details === 'string' ? request.details : '';
       const lines = [
         `${title} — ${request.name}${when ? ` (${when})` : ''}.`,
         ...(details ? [``, details] : note ? [``, `Their note:`, note] : []),

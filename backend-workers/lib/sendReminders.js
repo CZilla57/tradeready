@@ -4,7 +4,9 @@
 // HTTP fallback route (src/routes/cron.js) call. Emails a one-and-done
 // payment reminder for each overdue invoice whose owner opted in
 // (settings.autoSendEmailEnabled) once it passes the owner's earliest
-// reminder age. Idempotency + audit via auto_reminder_log.
+// reminder age. Idempotency + audit via auto_reminder_log. A send that fails is
+// retried a few times from the */15 tick (runReminderRetries), then the owner
+// is told (lib/emailRetry.js).
 //
 // Required bindings:
 //   SUPABASE_URL
@@ -15,6 +17,10 @@ const { selectInvoicesToRemind } = require("./selectInvoicesToRemind");
 const { buildReminderEmail } = require("./reminderEmail");
 const { autopayReminderExclusions } = require("./autopay/runAutopayCharges");
 const { sbGetAll } = require("./autopay/store");
+const retry = require("./emailRetry");
+
+const LOG = "auto_reminder_log";
+const WHAT = "payment reminder";
 
 // Owner-tunable per-user daily ceiling. Reminders are one-and-done per
 // invoice, so honest volume is bounded by NEW overdue invoices in a day — 25
@@ -25,46 +31,21 @@ const { sbGetAll } = require("./autopay/store");
 // count too — the conservative direction.
 const MAX_REMINDERS_PER_USER_PER_DAY = 25;
 
-function sbFetch(env, path, init = {}) {
-  return fetch(`${env.SUPABASE_URL}/rest/v1/${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-      apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-      "Content-Type": "application/json",
-      ...(init.headers || {}),
-    },
-  });
-}
-
-// Best-effort status write for an already-claimed log row. NEVER throws — a
-// failure to record status must not flip a delivered email to 'failed', abort
-// the batch, or double-count. A missed status write just leaves the row at its
-// prior value (logged for investigation).
-async function markLog(env, logId, patch) {
-  try {
-    const r = await sbFetch(env, `auto_reminder_log?id=eq.${logId}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    });
-    if (!r.ok) console.error("[send-reminders] status write non-2xx", logId, r.status);
-  } catch (e) {
-    console.error("[send-reminders] status write threw", logId, e.message);
-  }
-}
-
-// Runs the daily batch. Returns { scanned, sent, failed, capped }; throws on
+// Runs the daily batch. Returns { scanned, sent, failed, retried, capped }; throws on
 // a fatal (whole-batch) error — callers map that to a 500 / scheduled-run log,
 // mirroring the source handler's outer try/catch.
-async function runReminders(env) {
+// `retriesOnly`: only invoices whose reminder already failed and is due again.
+async function runReminders(env, { now = new Date(), retriesOnly = false } = {}) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !env.RESEND_API_KEY) {
     throw new Error("Server misconfiguration: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY required.");
   }
 
-  const today = new Date();
+  const today = now;
+  const nowMs = now.getTime();
   let scanned = 0;
   let sent = 0;
   let failed = 0;
+  let retried = 0;
   let capped = 0;
 
   const [invRows, setRows, logRows, jobRows] = await Promise.all([
@@ -76,7 +57,7 @@ async function runReminders(env) {
     sbGetAll(env, "settings?select=user_id,data", { key: "user_id" }),
     // sent_at rides along so the daily cap can count today's rows per user
     // from the fetch we already make — no extra request, no schema change.
-    sbGetAll(env, "auto_reminder_log?select=id,user_id,invoice_id,sent_at"),
+    sbGetAll(env, `${LOG}?select=${retry.RETRY_COLUMNS}`),
     // Needed so selectInvoicesToRemind can exclude a pre-work deposit
     // invoice whose job isn't done yet — "overdue" on that due date doesn't
     // mean the customer is late on a finished bill.
@@ -94,9 +75,14 @@ async function runReminders(env) {
   dayStart.setUTCHours(0, 0, 0, 0);
   const sentByUser = new Map();
   const todayCountByUser = new Map();
+  const dueByInvoice = new Map(); // `${user}|${invoice}` → failed row due for a retry
   for (const row of logRows || []) {
-    if (!sentByUser.has(row.user_id)) sentByUser.set(row.user_id, new Set());
-    sentByUser.get(row.user_id).add(row.invoice_id);
+    if (retry.isDue(row, nowMs)) {
+      dueByInvoice.set(`${row.user_id}|${row.invoice_id}`, row);
+    } else {
+      if (!sentByUser.has(row.user_id)) sentByUser.set(row.user_id, new Set());
+      sentByUser.get(row.user_id).add(row.invoice_id);
+    }
     // An unparseable sent_at simply doesn't count toward the cap — the row
     // still blocks its invoice via the one-and-done set above.
     const stamped = Date.parse(row.sent_at);
@@ -119,65 +105,65 @@ async function runReminders(env) {
     jobsByUser.get(row.user_id).push(job);
   }
 
+  // Owners an earlier run could not reach about a reminder it gave up on.
+  for (const row of logRows || []) {
+    if (!retry.alertPending(row, nowMs)) continue;
+    const invoice = (invByUser.get(row.user_id) || []).find((i) => i.id === row.invoice_id);
+    await retry.tellOwner(env, { table: LOG, row, what: WHAT, invoice, settings: settingsByUser.get(row.user_id), nowMs });
+  }
+
   for (const [userId, invoices] of invByUser) {
     const settings = settingsByUser.get(userId);
     const alreadySent = [...(sentByUser.get(userId) || [])];
     const jobs = jobsByUser.get(userId) || [];
     const toSend = selectInvoicesToRemind({ invoices, settings, alreadySentInvoiceIds: alreadySent, jobs, today })
-      .filter((invoice) => !autopayPending.has(invoice.id));
+      .filter((invoice) => !autopayPending.has(invoice.id))
+      .filter((invoice) => !retriesOnly || dueByInvoice.has(`${userId}|${invoice.id}`));
     // Rows this user already claimed today plus claims made in this run.
     let claimedToday = todayCountByUser.get(userId) || 0;
     let deferred = 0;
 
     for (const invoice of toSend) {
+      const dueKey = `${userId}|${invoice.id}`;
+      const dueRow = dueByInvoice.get(dueKey);
+      dueByInvoice.delete(dueKey); // still wanted: not dropped below
+      // A row already stamped today is already in today's count.
+      const counted = !!dueRow && Date.parse(dueRow.sent_at) >= dayStart.getTime();
       // Daily cap: everything past the ceiling simply waits — no log row is
       // written for it, so tomorrow's run picks it up via one-and-done.
-      if (claimedToday >= MAX_REMINDERS_PER_USER_PER_DAY) {
+      if (!counted && claimedToday >= MAX_REMINDERS_PER_USER_PER_DAY) {
         deferred++;
         continue;
       }
       scanned++;
-      // Per-invoice isolation: a network throw on the claim below must not
-      // abort the whole daily batch.
+      // Per-invoice isolation: a throw on the claim must not abort the batch.
       try {
-        // CLAIM: insert first as 'pending'. A conflict on (user_id, invoice_id)
-        // returns [] → already handled by a prior run (one-and-done), skip.
-        const claimRes = await sbFetch(env, "auto_reminder_log?on_conflict=user_id,invoice_id", {
-          method: "POST",
-          headers: { Prefer: "return=representation,resolution=ignore-duplicates" },
-          body: JSON.stringify({ user_id: userId, invoice_id: invoice.id, to_email: invoice.email, status: "pending" }),
-        });
-        if (!claimRes.ok) {
-          // e.g. table missing (migration not applied) or a permissions error —
-          // surface it instead of silently treating it as a duplicate.
-          failed++;
-          console.error("[send-reminders] claim failed", invoice.id, claimRes.status, await claimRes.text());
-          continue;
-        }
-        const claimed = await claimRes.json().catch(() => []);
-        if (!Array.isArray(claimed) || claimed.length === 0) continue; // already claimed
-        const logId = claimed[0].id;
-        // A fresh row exists — count it against today's cap regardless of
-        // send outcome, matching what the DB count will say next run.
-        claimedToday++;
+        // CLAIM first (insert, or take the failed row), then send. No row back
+        // → another run has this invoice.
+        const row = dueRow
+          ? await retry.claimRetry(env, LOG, dueRow, { invoice, nowMs })
+          : await retry.claimNew(env, LOG, { userId, invoice, nowMs });
+        if (!row) continue;
+        // Counted against today's cap whatever the outcome, matching what the
+        // DB count will say next run.
+        if (!counted) claimedToday++;
+        if (dueRow) retried++;
 
-        // SEND, then record the outcome via best-effort markLog (never throws).
-        try {
-          const email = buildReminderEmail({ invoice, settings, today });
-          const r = await fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-            body: JSON.stringify(email),
-          });
-          if (!r.ok) throw new Error(`Resend ${r.status}: ${await r.text()}`);
-          sent++;
-          await markLog(env, logId, { status: "sent", sent_at: new Date().toISOString() });
-        } catch (sendErr) {
-          failed++;
-          console.error("[send-reminders] send failed", invoice.id, sendErr.message);
-          await markLog(env, logId, { status: "failed", error: String(sendErr.message).slice(0, 500) });
-        }
+        const outcome = await retry.sendClaimed(env, {
+          table: LOG,
+          keyPrefix: "tr-reminder",
+          what: WHAT,
+          row,
+          invoice,
+          settings,
+          build: () => buildReminderEmail({ invoice, settings, today }),
+          nowMs,
+        });
+        if (outcome === "sent") sent++;
+        else failed++;
       } catch (invErr) {
+        // e.g. the log table or its columns are missing (migration not
+        // applied) or a permissions error: surfaced, nothing sent.
         failed++;
         console.error("[send-reminders] invoice error", invoice.id, invErr.message);
       }
@@ -191,7 +177,26 @@ async function runReminders(env) {
     }
   }
 
-  return { scanned, sent, failed, capped };
+  // Due rows the selector no longer wants: the invoice was paid or deleted, or
+  // the owner turned reminders off. One an autopay charge is about to settle
+  // keeps its row and is looked at again.
+  for (const row of dueByInvoice.values()) {
+    if (!autopayPending.has(row.invoice_id)) await retry.dropRetry(env, LOG, row);
+  }
+
+  return { scanned, sent, failed, retried, capped };
 }
 
-module.exports = { runReminders, MAX_REMINDERS_PER_USER_PER_DAY };
+// The */15 tick's half: retries due reminders between the daily runs. Cheap
+// when there is nothing to do (two small queries, no full read).
+async function runReminderRetries(env, { now = new Date() } = {}) {
+  const [due, unalerted] = await Promise.all([
+    sbGetAll(env, `${LOG}?next_attempt_at=lte.${encodeURIComponent(now.toISOString())}&select=${retry.RETRY_COLUMNS}`),
+    sbGetAll(env, `${LOG}?gave_up_at=not.is.null&owner_notified_at=is.null&select=${retry.RETRY_COLUMNS}`),
+  ]);
+  const nowMs = now.getTime();
+  if (!due.some((r) => retry.isDue(r, nowMs)) && !unalerted.some((r) => retry.alertPending(r, nowMs))) return null;
+  return runReminders(env, { now, retriesOnly: true });
+}
+
+module.exports = { runReminders, runReminderRetries, MAX_REMINDERS_PER_USER_PER_DAY };

@@ -61,7 +61,8 @@ import { createConnectAccountHandler } from './routes/stripe/createConnectAccoun
 import { disconnectHandler } from './routes/stripe/disconnect.js';
 import { connectReturnHandler } from './routes/stripe/connectReturn.js';
 import { stripeWebhookHandler } from './routes/stripe/webhook.js';
-import { cronSendRemindersHandler, cronSendInvoiceEmailsHandler, cronRunAutopayHandler } from './routes/cron.js';
+import { cronSendRemindersHandler, cronSendInvoiceEmailsHandler, cronRunAutopayHandler, cronRunRecurringHandler } from './routes/cron.js';
+import { recurringRunHandler } from './routes/recurring/run.js';
 import { payViewHandler } from './routes/pay/view.js';
 import { payCheckoutHandler } from './routes/pay/checkout.js';
 import { payAutopayOffHandler } from './routes/pay/autopayOff.js';
@@ -142,10 +143,14 @@ app.all('/api/terminal/location', locationHandler);
 app.all('/api/terminal/payment-intent', paymentIntentHandler);
 app.all('/api/terminal/:action', (c) => c.json({ error: 'Not found' }, 404));
 
+// The owner's recurring visits and plan invoices, right after a plan changes.
+app.all('/api/recurring/run', recurringRunHandler);
+
 // Manual-run fallback; the production trigger is scheduled() below.
 app.all('/api/cron/send-reminders', cronSendRemindersHandler);
 app.all('/api/cron/send-invoice-emails', cronSendInvoiceEmailsHandler);
 app.all('/api/cron/run-autopay', cronRunAutopayHandler);
+app.all('/api/cron/run-recurring', cronRunRecurringHandler);
 
 // Phase 23 read-only open API. One handler owns every /v1 path (routing,
 // GET-only, key auth, scopes, limits and its own JSON 404) — see
@@ -167,7 +172,8 @@ export default {
   // invoke this, so the CRON_SECRET bearer check lives solely on the manual
   // HTTP fallback routes.
   //
-  // Phase 24: the */15 tick runs the autopay sweep FIRST, then the invoice
+  // The */15 tick creates recurring visits and plan invoices first.
+  // Phase 24: then it runs the autopay sweep, then the invoice
   // emails with its hand-off (autopayHandled → 'superseded' instead of a
   // second email; autopayByInvoice → the "charged automatically" line), in
   // one waitUntil. An autopay failure never blocks the invoice emails.

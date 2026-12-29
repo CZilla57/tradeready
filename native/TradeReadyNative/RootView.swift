@@ -136,7 +136,12 @@ struct RootView: View {
             NativeAuthView()
         case .signedIn:
             NativeMainTabs()
-                .safeAreaInset(edge: .top, spacing: 0) { NativeSyncBanner() }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        NativeSyncBanner()
+                        NativeSetAsideNotice()
+                    }
+                }
                 .safeAreaInset(edge: .bottom, spacing: 0) { NativeUndoBanner() }
                 // Task 11.06 (contract §6.2 step 6): a widget/Siri link whose
                 // job is missing, archived or finished shows the existing

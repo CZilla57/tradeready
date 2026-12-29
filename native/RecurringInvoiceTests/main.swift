@@ -17,9 +17,6 @@ private func rule(
     """)
 }
 
-private var idCounter = 0
-private func makeID() -> String { idCounter += 1; return "inv\(1_000_000_000_000 + idCounter)" }
-
 private func run(
     rules: [Canonical.RecurringInvoice],
     invoices: [Canonical.Invoice] = [],
@@ -33,7 +30,9 @@ private func run(
         contactsByName: [:],
         existingNumbers: invoices.map { Optional($0.number) },
         today: today,
-        makeInvoiceID: makeID,
+        makeInvoiceID: {
+            NativeRecurringInvoices.invoiceID(ownerID: "u1", ruleID: $0, occurrence: $1, date: $2)
+        },
         resolveNumber: { "INV-\($0.count + 1)" },
         autoSendMasterEnabled: master,
         stampedAt: "2026-09-15T12:00:00.000Z")
@@ -55,7 +54,6 @@ expect(out.didChange, "generation reports change")
 
 // Dedupe: an occurrence pulled from another device is never recreated.
 let existing = out.newInvoices
-idCounter = 0
 let deduped = run(rules: [rule(nextDue: "2026-07-01")], invoices: existing)
 expect(deduped.newInvoices.isEmpty, "present occurrences are never recreated")
 expect(deduped.updatedRules.first?.nextDueDate == "2026-10-01", "rule converges past the shared occurrence")
@@ -88,31 +86,40 @@ expect(!NativeRecurringInvoices.isPlausibleEmail("amy@acme"), "dotless domain fa
 expect(!NativeRecurringInvoices.isPlausibleEmail("a,b@acme.test"), "list separators fail")
 expect(!NativeRecurringInvoices.isPlausibleEmail(nil), "missing email fails")
 
-// 7.16 cross-client characterization: two devices generating the same
-// occurrence while BOTH offline mint distinct `inv<ms>` IDs, so a later sync
-// holds two invoices for occurrence 1. This matches the React Native engine
-// exactly (`inv${Date.now()}` — same flaw, same shape), so parity holds, but
-// it is a known multi-device limitation: the Phase 12 staging exercise must
-// confirm the sequential path (generate-after-pull, which dedupes — proven
-// above) dominates in practice, and any deterministic-ID fix must preserve
-// issue-date extraction plus RN parity. This test pins the current behavior
-// so that fix has a failing-then-passing gate.
+// 7.16, fixed: two devices that generate the same occurrence while offline
+// give its invoice the same id, so sync ends with one invoice, not two that
+// could each be charged.
 do {
-    idCounter = 9000
-    let shared = rule(nextDue: "2026-09-01")
+    let shared = rule(nextDue: "2026-08-01")
     let deviceA = run(rules: [shared])
-    // A different wall-clock on device B (the production IDs embed `Date.now()`).
-    idCounter = 9500
     let deviceB = run(rules: [shared])
-    let merged = deviceA.newInvoices + deviceB.newInvoices
-    let occurrenceOne = merged.filter { $0.occurrenceNumber == 1 }
-    expect(occurrenceOne.count == 2 && occurrenceOne[0].id != occurrenceOne[1].id,
-           "simultaneous offline generation diverges (documents the multi-device limit)")
-    // Sequential generation after a pull converges: B seeing A's invoice
-    // recreates nothing.
-    idCounter = 9500
+    expect(deviceA.newInvoices.count == 2 && deviceA.newInvoices.map(\.id) == deviceB.newInvoices.map(\.id),
+           "two offline devices name the same occurrence's invoice the same")
     let sequential = run(rules: [shared], invoices: deviceA.newInvoices)
     expect(sequential.newInvoices.isEmpty, "generate-after-pull converges")
+
+    func id(owner: String = "u1", rule: String = "rule1", occurrence: Int = 1, date: String = "2026-09-01") -> String {
+        NativeRecurringInvoices.invoiceID(ownerID: owner, ruleID: rule, occurrence: occurrence, date: date)
+    }
+    // Pinned: a change of shape would split devices on two app versions.
+    expect(id() == "inv1788264000000_eda565eb903be180", "the id's shape is fixed: \(id())")
+    // The same vector as backend-workers/tests/recurring.test.cjs.
+    let vectorsURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("RecurringJobTests/Fixtures/recurring-vectors.json")
+    let vectors = (try? JSONSerialization.jsonObject(with: Data(contentsOf: vectorsURL))) as? [String: Any]
+    let idVectors = vectors?["invoiceIDs"] as? [[String: Any]] ?? []
+    expect(!idVectors.isEmpty, "the shared id vectors load")
+    for v in idVectors {
+        expect(NativeRecurringInvoices.invoiceID(
+            ownerID: vectors?["ownerID"] as? String ?? "", ruleID: v["ruleID"] as? String ?? "",
+            occurrence: v["occurrence"] as? Int ?? 0, date: v["date"] as? String ?? "") == v["expected"] as? String,
+            "the app and the server give an invoice the same id")
+    }
+    expect(id().hasPrefix("inv1788264000000_"), "the id carries noon UTC on the occurrence's date")
+    expect(id().count <= 64 && id().allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") },
+           "the server accepts the id (PDF upload: 64 characters, letters, digits, - and _)")
+    expect(Set([id(), id(owner: "u2"), id(rule: "rule2"), id(occurrence: 2)]).count == 4,
+           "accounts, plans and occurrences never share an id")
 }
 
 // Final review I1: "Cancel plan"/"Delete plan" on the maintenance-plan

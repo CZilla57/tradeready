@@ -937,6 +937,27 @@ struct SyncCoordinatorTests {
         try await rejectedChanges(makeQueue: makeQueue, seed: seed, credentials: credentials, expect: expect)
         try await discardedChanges(makeQueue: makeQueue, seed: seed, credentials: credentials, expect: expect)
 
+        // Records this app could not read: their changes are refused, not sent.
+        func change(_ id: String, op: Canonical.MutationOp = .upsert, insertOnly: Bool? = nil) -> Canonical.MutationItem {
+            var item = Canonical.MutationItem(table: "jobs", op: op, recordId: id, payload: .null, ts: "2026-12-29T00:00:00.000Z")
+            item.insertOnly = insertOnly
+            return item
+        }
+        var sent: [String] = []
+        let guarded = NativeSetAsideGuardedPush(
+            base: FakePushService { items, _ in
+                sent = items.map(\.recordId)
+                return NativeMutationPushOutcome(remaining: [], pushedCount: items.count, failedTables: [], authRejected: false)
+            },
+            setAsideKeys: { ["jobs/edited", "jobs/deleted", "jobs/inserted", "customers/other"] })
+        let guardedOutcome = try await guarded.push(
+            sessionBytes: Data(), expectedUserSubject: "subject",
+            items: [change("edited"), change("other"), change("deleted", op: .delete), change("inserted", insertOnly: true)])
+        expect(sent == ["other", "inserted"], "a set-aside record's edit and delete are held; an insert and another table's id go")
+        expect(guardedOutcome.rejected.map(\.item.recordId) == ["edited", "deleted"]
+               && guardedOutcome.rejected.allSatisfy { $0.statusCode == 409 } && guardedOutcome.pushedCount == 2,
+               "the held changes come back as refused")
+
         if failures == 0 { print("PASS: native sync coordinator tests") }
         else { exit(1) }
     }

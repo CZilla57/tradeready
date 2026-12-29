@@ -360,6 +360,19 @@ private func testTransport() async {
     let statusURL = URL(string: "https://worker.test/api/autopay/status")!
     let manageURL = URL(string: "https://worker.test/api/autopay/manage")!
     let session = Data("{\"access_token\":\"token\"}".utf8)
+    // The recurring "run now" call shares this transport.
+    do {
+        let endpoint = URL(string: "https://worker.test/api/recurring/run")!
+        let loader = RecordingLoader(body: Data("{\"changed\":true}".utf8))
+        let changed = try? await NativeRecurringRunService(endpoint: endpoint, loader: loader).run(sessionBytes: session, timeZone: "America/Phoenix")
+        let sent = loader.requests.first
+        expect(changed == true && sent?.httpMethod == "POST" && sent?.url == endpoint
+               && sent?.value(forHTTPHeaderField: "Authorization") == "Bearer token"
+               && sent?.httpBody == Data("{\"timeZone\":\"America\\/Phoenix\"}".utf8), "recurring run: request and reply")
+        let refused = try? await NativeRecurringRunService(endpoint: endpoint, loader: RecordingLoader(status: 401))
+            .run(sessionBytes: session, timeZone: "America/Phoenix")
+        expect(refused == nil, "recurring run: a refusal is an error, not a change")
+    }
     func service(_ loader: RecordingLoader, status: URL = statusURL, manage: URL = manageURL) -> NativeAutopayService {
         NativeAutopayService(statusEndpoint: status, manageEndpoint: manage, loader: loader)
     }

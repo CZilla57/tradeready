@@ -369,6 +369,7 @@ describe('money and ledger math', () => {
   test('issueDate uses the accountant-package id rule', () => {
     assert.equal(R.recoverIssueDate('inv1696118400000'), '2023-10-01');
     assert.equal(R.recoverIssueDate('1696118400000'), '2023-10-01');
+    assert.equal(R.recoverIssueDate('inv1696161600000_0a1b2c3d4e5f6071'), '2023-10-01');
     assert.equal(R.recoverIssueDate('abc'), null);
     assert.equal(R.recoverIssueDate('inv'), null);
     assert.equal(R.recoverIssueDate('inv12x'), null);

@@ -427,10 +427,14 @@ struct JobDetailView: View {
                 Button("Manage series", systemImage: "arrow.up.right") { showingRecurringJobs = true }
             }
         } else {
-            Section("Recurring job") {
+            Section {
                 Button("Set up repeat", systemImage: "repeat") {
                     if let draft = store.recurringJobDraft(from: job.id) { store.createRecurringJob(draft) }
                 }
+            } header: {
+                Text("Recurring job")
+            } footer: {
+                Text("Repeats monthly to start. Visits are added to your schedule 60 days ahead.")
             }
         }
         Section("Schedule") {

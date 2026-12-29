@@ -30,6 +30,12 @@ public extension Canonical {
         /// Nil for every other change: an upsert of the whole record, as RN
         /// pushes it. Absent from queue files written before it (decodes nil).
         public var ifUnchangedSince: String?
+        /// A record every device generates under the same id (a maintenance
+        /// plan's invoice). `true`, the push adds the row only when the server
+        /// has none, so a device that was offline cannot write its fresh copy
+        /// over an invoice that has since been edited, paid or deleted. Nil
+        /// for every other change.
+        public var insertOnly: Bool?
 
         public init(
             table: String,
@@ -37,7 +43,8 @@ public extension Canonical {
             recordId: String,
             payload: JSONValue?,
             ts: String,
-            ifUnchangedSince: String? = nil
+            ifUnchangedSince: String? = nil,
+            insertOnly: Bool? = nil
         ) {
             self.table = table
             self.op = op
@@ -45,6 +52,7 @@ public extension Canonical {
             self.payload = payload
             self.ts = ts
             self.ifUnchangedSince = ifUnchangedSince
+            self.insertOnly = insertOnly
         }
     }
 
@@ -58,19 +66,23 @@ public extension Canonical {
         public var payload: JSONValue?
         /// See ``MutationItem/ifUnchangedSince``.
         public var ifUnchangedSince: String?
+        /// See ``MutationItem/insertOnly``.
+        public var insertOnly: Bool?
 
         public init(
             table: String,
             op: MutationOp,
             recordId: String,
             payload: JSONValue?,
-            ifUnchangedSince: String? = nil
+            ifUnchangedSince: String? = nil,
+            insertOnly: Bool? = nil
         ) {
             self.table = table
             self.op = op
             self.recordId = recordId
             self.payload = payload
             self.ifUnchangedSince = ifUnchangedSince
+            self.insertOnly = insertOnly
         }
     }
 }
@@ -151,17 +163,22 @@ extension Canonical {
             op: MutationOp,
             recordId: String,
             payload: JSONValue?,
-            ifUnchangedSince: String? = nil
+            ifUnchangedSince: String? = nil,
+            insertOnly: Bool? = nil
         ) throws -> [MutationItem] {
             try enqueueBatch([
                 MutationDraft(table: table, op: op, recordId: recordId, payload: payload,
-                              ifUnchangedSince: ifUnchangedSince)
+                              ifUnchangedSince: ifUnchangedSince, insertOnly: insertOnly)
             ])
         }
 
         /// Applies a related group of last-writer-wins changes in memory and
         /// atomically publishes the resulting queue once. Later drafts in the
         /// same batch replace earlier drafts for the same `(table, recordId)`.
+        /// An ``MutationItem/insertOnly`` draft never replaces a pending
+        /// change: the record already exists as far as that change goes (the
+        /// owner may have deleted it). Any later change to a record waiting to
+        /// be inserted is an ordinary one, so the owner's edit always lands.
         @discardableResult
         func enqueueBatch(_ drafts: [MutationDraft]) throws -> [MutationItem] {
             guard !drafts.isEmpty else { return load() }
@@ -169,6 +186,7 @@ extension Canonical {
             let timestamp = Self.iso8601.string(from: now())
             for draft in drafts {
                 let pending = items.first { $0.table == draft.table && $0.recordId == draft.recordId }
+                if draft.insertOnly == true, pending != nil { continue }
                 items.removeAll {
                     $0.table == draft.table && $0.recordId == draft.recordId
                 }
@@ -179,7 +197,8 @@ extension Canonical {
                         recordId: draft.recordId,
                         payload: draft.op == .delete ? nil : draft.payload,
                         ts: timestamp,
-                        ifUnchangedSince: Self.guardAfterReplacing(pending, with: draft)
+                        ifUnchangedSince: Self.guardAfterReplacing(pending, with: draft),
+                        insertOnly: draft.op == .upsert ? draft.insertOnly : nil
                     )
                 )
             }

@@ -55,6 +55,8 @@ protocol NativeInitialSyncServing {
 struct NativeInitialSyncPull {
     var snapshot: Canonical.Snapshot
     var watermarks: [String: String]
+    /// See ``Canonical/NativeSyncCursor/setAside``.
+    var setAside: [String: [String]] = [:]
 }
 
 extension NativeInitialSyncServing {
@@ -217,7 +219,9 @@ struct NativeSupabaseInitialSyncService: NativeInitialSyncServing, NativeDeltaSy
 
         // Every endpoint is drained and validated before the candidate is
         // returned. A later table failure therefore cannot pair a partial local
-        // apply with an apparently completed initial-sync gate.
+        // apply with an apparently completed initial-sync gate. One record that
+        // cannot be read is set aside and reported instead: it must not keep
+        // the owner out of everything else.
         var remoteCollections: [Collection: [RemoteCollectionRow]] = [:]
         for collection in Collection.allCases {
             do {
@@ -263,16 +267,11 @@ struct NativeSupabaseInitialSyncService: NativeInitialSyncServing, NativeDeltaSy
             for row in remoteCollections[collection] ?? [] {
                 watermarks = watermarks.advancing(collection.rawValue, to: row.updatedAt)
             }
-            do {
-                try apply(
-                    remoteCollections[collection] ?? [],
-                    collection: collection,
-                    to: &candidate.payload
-                )
-            } catch {
-                Self.reportDiagnostic(stage: "canonical-apply", table: collection.rawValue)
-                throw error
-            }
+            watermarks = watermarks.settingAside(collection.rawValue, apply(
+                remoteCollections[collection] ?? [],
+                collection: collection,
+                to: &candidate.payload
+            ))
         }
         if let remoteSettings = settingsRows.first?.data {
             do {
@@ -298,7 +297,8 @@ struct NativeSupabaseInitialSyncService: NativeInitialSyncServing, NativeDeltaSy
         do {
             return NativeInitialSyncPull(
                 snapshot: try Canonical.SnapshotCodec.decode(Canonical.SnapshotCodec.encode(candidate)),
-                watermarks: watermarks.tables
+                watermarks: watermarks.tables,
+                setAside: watermarks.setAside ?? [:]
             )
         } catch {
             Self.reportDiagnostic(stage: "snapshot-validation")
@@ -312,6 +312,9 @@ struct NativeSupabaseInitialSyncService: NativeInitialSyncServing, NativeDeltaSy
     /// decode failures are isolated (the table's watermark is not advanced, so
     /// the next pass retries it) rather than discarding the tables that
     /// succeeded; an auth rejection throws so the caller can refresh and retry.
+    /// A record that cannot be read is set aside in the cursor and does not
+    /// fail its table; it is read again when the server's row changes, or when
+    /// the table has no watermark.
     /// Settings and customer notes have no per-table cursor — they are small and
     /// fully re-fetched each pass, exactly as the React Native client does.
     func pullDelta(
@@ -336,13 +339,19 @@ struct NativeSupabaseInitialSyncService: NativeInitialSyncServing, NativeDeltaSy
 
         for collection in Collection.allCases {
             do {
+                let since = cursor.pullStart(for: collection.rawValue)
                 let rows = try await fetchCollection(
                     collection,
                     subject: expectedUserSubject,
                     accessToken: session.accessToken,
-                    since: cursor.pullStart(for: collection.rawValue)
+                    since: since
                 )
-                try apply(rows, collection: collection, to: &candidate.payload)
+                let unreadable = apply(rows, collection: collection, to: &candidate.payload)
+                // From the epoch the rows are the whole table; otherwise a
+                // record this pull did not return is as it was.
+                let kept = since == Canonical.NativeSyncCursor.epoch
+                    ? [] : Set(cursor.setAside?[collection.rawValue] ?? []).subtracting(rows.map(\.id))
+                nextCursor = nextCursor.settingAside(collection.rawValue, unreadable.union(kept))
                 for row in rows {
                     nextCursor = nextCursor.advancing(collection.rawValue, to: row.updatedAt)
                 }
@@ -439,7 +448,6 @@ struct NativeSupabaseInitialSyncService: NativeInitialSyncServing, NativeDeltaSy
         )
         guard rows.allSatisfy({ row in
             row.userID == subject && !row.id.isEmpty && !row.updatedAt.isEmpty
-                && Self.recordID(in: row.data) == row.id
         }) else {
             Self.reportDiagnostic(stage: "row-contract", table: collection.rawValue)
             throw NativeInitialSyncError.invalidResponse
@@ -530,73 +538,84 @@ struct NativeSupabaseInitialSyncService: NativeInitialSyncServing, NativeDeltaSy
         }
     }
 
+    /// Merges `rows` and returns the ids of the live ones that could not be
+    /// read; the payload keeps whatever it held for those.
     private func apply(
         _ rows: [RemoteCollectionRow],
         collection: Collection,
         to payload: inout Canonical.SnapshotPayload
-    ) throws {
+    ) -> Set<String> {
+        var unreadable: Set<String> = []
         switch collection {
         case .jobs:
-            payload.jobs = try merge(payload.jobs, rows: rows, id: \.id)
+            payload.jobs = merge(payload.jobs, rows: rows, id: \.id, unreadable: &unreadable)
         case .invoices:
-            payload.invoices = try merge(
+            payload.invoices = merge(
                 payload.invoices,
                 rows: rows,
                 id: \.id,
+                unreadable: &unreadable,
                 combine: Self.mergeInvoice
             )
         case .customers:
-            payload.customers = try merge(payload.customers, rows: rows, id: \.id)
+            payload.customers = merge(payload.customers, rows: rows, id: \.id, unreadable: &unreadable)
         case .expenses:
-            payload.expenses = try merge(payload.expenses, rows: rows, id: \.id)
+            payload.expenses = merge(payload.expenses, rows: rows, id: \.id, unreadable: &unreadable)
         case .pricebook:
-            payload.pricebook = try merge(payload.pricebook, rows: rows, id: \.id)
+            payload.pricebook = merge(payload.pricebook, rows: rows, id: \.id, unreadable: &unreadable)
         case .recurringJobs:
-            payload.recurringJobs = try merge(payload.recurringJobs, rows: rows, id: \.id)
+            payload.recurringJobs = merge(payload.recurringJobs, rows: rows, id: \.id, unreadable: &unreadable)
         case .recurringInvoices:
-            payload.recurringInvoices = try merge(payload.recurringInvoices, rows: rows, id: \.id)
+            payload.recurringInvoices = merge(payload.recurringInvoices, rows: rows, id: \.id, unreadable: &unreadable)
         case .trips:
-            payload.trips = try merge(payload.trips, rows: rows, id: \.id)
+            payload.trips = merge(payload.trips, rows: rows, id: \.id, unreadable: &unreadable)
         case .bookingRequests:
-            payload.bookingRequests = try merge(
+            payload.bookingRequests = merge(
                 payload.bookingRequests,
                 rows: rows,
                 id: \.id,
+                unreadable: &unreadable,
                 combine: Self.mergeBookingRequest
             )
         case .jobPhotos:
-            payload.jobPhotos = try merge(payload.jobPhotos, rows: rows, id: \.id)
+            payload.jobPhotos = merge(payload.jobPhotos, rows: rows, id: \.id, unreadable: &unreadable)
         case .forms:
-            payload.forms = try merge(payload.forms, rows: rows, id: \.id)
+            payload.forms = merge(payload.forms, rows: rows, id: \.id, unreadable: &unreadable)
         case .campaigns:
-            payload.campaigns = try merge(payload.campaigns, rows: rows, id: \.id)
+            payload.campaigns = merge(payload.campaigns, rows: rows, id: \.id, unreadable: &unreadable)
         }
+        if !unreadable.isEmpty {
+            // Not `reportDiagnostic`: the pull did not fail.
+            print("TradeReadyInitialSync stage=set-aside table=\(collection.rawValue) count=\(unreadable.count)")
+        }
+        return unreadable
     }
 
     private func merge<Record: Codable>(
         _ local: [Record]?,
         rows: [RemoteCollectionRow],
         id: KeyPath<Record, String>,
+        unreadable: inout Set<String>,
         combine: (Record?, Record) throws -> Record = { _, remote in remote }
-    ) throws -> [Record]? {
+    ) -> [Record]? {
         guard !rows.isEmpty else { return local }
         var records = local ?? []
         for row in rows {
             if row.deleted {
                 records.removeAll { $0[keyPath: id] == row.id }
+                unreadable.remove(row.id)
                 continue
             }
-            let remote: Record
-            do { remote = try Self.decode(Record.self, from: row.data) }
-            catch { throw NativeInitialSyncError.invalidResponse }
-            guard remote[keyPath: id] == row.id else {
-                throw NativeInitialSyncError.invalidResponse
+            let index = records.firstIndex { $0[keyPath: id] == row.id }
+            guard Self.recordID(in: row.data) == row.id,
+                  let remote = try? Self.decode(Record.self, from: row.data), remote[keyPath: id] == row.id,
+                  let merged = try? combine(index.map { records[$0] }, remote)
+            else {
+                unreadable.insert(row.id)
+                continue
             }
-            if let index = records.firstIndex(where: { $0[keyPath: id] == row.id }) {
-                records[index] = try combine(records[index], remote)
-            } else {
-                records.append(try combine(nil, remote))
-            }
+            unreadable.remove(row.id)
+            if let index { records[index] = merged } else { records.append(merged) }
         }
         return records
     }

@@ -41,6 +41,7 @@ private let march1Ms: Int64 = 1_772_323_200_000
 
 private func testScope() {
     expectEqual(NativeAccountingPackage.recoverIssueDate("inv\(march1Ms)"), "2026-03-01", "reads the id date")
+    expectEqual(NativeAccountingPackage.recoverIssueDate("inv\(march1Ms)_0a1b2c3d4e5f6071"), "2026-03-01", "reads a maintenance-plan id's date")
     expect(NativeAccountingPackage.recoverIssueDate("1-seed") == nil, "unrecoverable id returns nil")
     expect(NativeAccountingPackage.recoverIssueDate("stripe_cs_test") == nil, "stripe id returns nil")
     expect(NativeAccountingPackage.recoverIssueDate("inv99999999999999999999") == nil, "absurd timestamp returns nil")

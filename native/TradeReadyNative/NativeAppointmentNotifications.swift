@@ -12,6 +12,12 @@ struct NativeAppointmentReminder: Equatable, Sendable {
 /// future, user-reviewed reminders.
 /// Analytics instrumentation is intentionally deferred to Phase 11.
 enum NativeAppointmentNotifications {
+    /// A repeating series has visits 60 days ahead, and the app may only have
+    /// 60 notifications waiting in all. Only the nearest visits get one, so a
+    /// daily series can't push out invoice reminders; the list is rebuilt as
+    /// the app syncs.
+    static let maximumSeriesReminders = 20
+
     private static let activeStatuses: Set<String> = ["approved", "scheduled", "in_progress"]
 
     static func fireDate(
@@ -46,6 +52,7 @@ enum NativeAppointmentNotifications {
         calendar: Calendar = .current
     ) -> [NativeAppointmentReminder] {
         guard enabled else { return [] }
+        var seriesReminders = 0
         return jobs.enumerated().compactMap { offset, job -> (Int, NativeAppointmentReminder)? in
             guard activeStatuses.contains(job.status),
                   let scheduledDate = job.scheduledDate,
@@ -64,6 +71,11 @@ enum NativeAppointmentNotifications {
         }
         .sorted { lhs, rhs in
             lhs.1.fireDate == rhs.1.fireDate ? lhs.0 < rhs.0 : lhs.1.fireDate < rhs.1.fireDate
+        }
+        .filter { offset, _ in
+            guard jobs[offset].recurringJobId != nil else { return true }
+            seriesReminders += 1
+            return seriesReminders <= maximumSeriesReminders
         }
         .map(\.1)
     }

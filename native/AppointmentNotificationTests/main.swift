@@ -129,6 +129,22 @@ struct AppointmentNotificationTests {
             jobs: scrambled, customers: customers, enabled: true, now: now, calendar: calendar)
         expect(sorted.map(\.jobID) == ["soon", "mid", "late"], "reminders sort soonest-fire-date first")
 
+        // A daily series has 60 visits waiting; only its nearest 20 get a
+        // reminder, and ordinary jobs keep theirs.
+        let series = (0..<60).map { offset -> Canonical.Job in
+            let day = calendar.date(byAdding: .day, value: offset + 5, to: now)!
+            let parts = calendar.dateComponents([.year, .month, .day], from: day)
+            var visit = makeJob(id: "visit-\(offset)", customerId: "c1",
+                                scheduledDate: String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!))
+            visit.recurringJobId = "rj_1"
+            return visit
+        }
+        let limited = NativeAppointmentNotifications.reminders(
+            jobs: series.reversed() + [makeJob(id: "ordinary", customerId: "c1", scheduledDate: "2099-01-05")],
+            customers: customers, enabled: true, now: now, calendar: calendar)
+        expect(limited.map(\.jobID) == (0..<20).map { "visit-\($0)" } + ["ordinary"],
+               "a series gets reminders for its nearest 20 visits only")
+
         // ...and two jobs with an IDENTICAL fire date (same scheduledDate)
         // preserve their original input order (stable sort), matching JS
         // Array.prototype.sort's guaranteed stability since ES2019.

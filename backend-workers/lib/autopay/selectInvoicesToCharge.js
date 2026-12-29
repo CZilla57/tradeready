@@ -16,10 +16,16 @@
 //     reminder trigger
 //   - balance > 0 and balance ≤ max_amount_cents (above → a one-time
 //     `skipped` claim instead)
+//   - no Stripe payment on it was voided (refunded): the owner gave that money
+//     back, so the saved card is not charged for it again
 //   - no autopay_charges row for (user, invoice) — one attempt ever
+//   - no autopay_charges row, and no payment, on ANOTHER invoice for the same
+//     plan occurrence. Two devices that generate a period before syncing make
+//     two invoices for it; the period is charged once. The database enforces
+//     the claim half (20261229_autopay_occurrence_email_retry.sql).
 //   - fewer than 25 claims for the user today (UTC)
 
-const { balanceDue, isFullyPaid } = require('../paymentMath.js');
+const { balanceDue, amountPaid, isFullyPaid } = require('../paymentMath.js');
 
 const WINDOW_START_HOUR_UTC = 14;
 const WINDOW_DAYS = 7;
@@ -45,6 +51,26 @@ function utcDate(iso) {
 
 const planKey = (userId, planId) => `${userId}|${planId}`;
 
+// The plan occurrence an invoice bills, or null when it doesn't say (an
+// invoice without a usable number is only deduped by its own id).
+function occurrenceOf(invoice) {
+  const planId = invoice && invoice.recurringInvoiceId;
+  const n = invoice && invoice.occurrenceNumber;
+  return typeof planId === 'string' && planId && Number.isInteger(n) && n > 0 && n <= 2147483647 ? { planId, number: n } : null;
+}
+
+const occurrenceKey = (userId, planId, number) => `${userId}|${planId}|${number}`;
+
+const isStripePayment = (p) => !!p && (p.method === 'stripe' || String(p.id || '').startsWith('stripe_'));
+
+const hasRefundedStripePayment = (invoice) =>
+  Array.isArray(invoice.payments) && invoice.payments.some((p) => isStripePayment(p) && p.voidedAt);
+
+// Money already moved for this invoice: a live payment of any kind, or a card
+// payment even if it was refunded since.
+const hasPaymentActivity = (invoice) =>
+  amountPaid(invoice) > 0 || (Array.isArray(invoice.payments) && invoice.payments.some(isStripePayment));
+
 // Rules that don't depend on the clock or on claims. → reason string or null.
 function staticIneligibility({ invoice, enrollment, plan, currentAccountId }) {
   if (!enrollment || enrollment.status !== 'active') return 'enrollment_inactive';
@@ -59,6 +85,7 @@ function staticIneligibility({ invoice, enrollment, plan, currentAccountId }) {
   if (!activated || !(typeof invoice.due === 'string' && invoice.due > activated)) return 'due_before_consent';
   if (!chargeWindow(invoice.due)) return 'bad_due_date';
   if (isFullyPaid(invoice)) return 'paid';
+  if (hasRefundedStripePayment(invoice)) return 'refunded';
   return null;
 }
 
@@ -84,10 +111,30 @@ function selectInvoicesToCharge({ enrollments, accountsByUser, plansByKey, invoi
   const nowMs = now.getTime();
   const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
 
+  // Occurrence bookkeeping over every invoice read, before eligibility.
+  const occurrenceByInvoice = new Map();
+  const activityByOccurrence = new Map(); // key → Set of invoice ids with payments
+  for (const row of invoiceRows || []) {
+    const o = occurrenceOf(row.data);
+    if (!o) continue;
+    const key = occurrenceKey(row.user_id, o.planId, o.number);
+    occurrenceByInvoice.set(`${row.user_id}|${row.id}`, key);
+    if (!hasPaymentActivity(row.data)) continue;
+    if (!activityByOccurrence.has(key)) activityByOccurrence.set(key, new Set());
+    activityByOccurrence.get(key).add(row.id);
+  }
+
   const claimed = new Set();
+  const takenOccurrences = new Set();
   const todayByUser = new Map();
   for (const ch of charges || []) {
     claimed.add(`${ch.user_id}|${ch.invoice_id}`);
+    // Rows written before the occurrence columns existed fall back to the
+    // invoice's own number.
+    const key = ch.recurring_invoice_id && ch.occurrence_number
+      ? occurrenceKey(ch.user_id, ch.recurring_invoice_id, ch.occurrence_number)
+      : occurrenceByInvoice.get(`${ch.user_id}|${ch.invoice_id}`);
+    if (key) takenOccurrences.add(key);
     const t = Date.parse(ch.created_at);
     if (Number.isFinite(t) && t >= dayStart) todayByUser.set(ch.user_id, (todayByUser.get(ch.user_id) || 0) + 1);
   }
@@ -118,11 +165,18 @@ function selectInvoicesToCharge({ enrollments, accountsByUser, plansByKey, invoi
     const plan = plansByKey.get(planKey(row.user_id, planId));
     if (staticIneligibility({ invoice, enrollment, plan, currentAccountId: accountsByUser.get(row.user_id) })) continue;
     if (claimed.has(`${row.user_id}|${row.id}`)) continue;
+    const occurrence = occurrenceByInvoice.get(`${row.user_id}|${row.id}`);
+    if (occurrence) {
+      if (takenOccurrences.has(occurrence)) continue;
+      const active = activityByOccurrence.get(occurrence);
+      if (active && [...active].some((id) => id !== row.id)) continue;
+    }
 
     const cents = balanceCents(invoice);
     if (cents <= 0) continue;
     const window = chargeWindow(invoice.due);
     if (nowMs > window.end) continue; // too late: the normal email/link path applies
+    if (occurrence) takenOccurrences.add(occurrence); // its duplicates lose out
     const withinCeiling = cents <= Number(enrollment.max_amount_cents);
     if (withinCeiling) willCharge.set(invoice.id, { invoice, enrollment, plan });
     if (nowMs < window.start) continue;
@@ -147,7 +201,8 @@ function selectInvoicesToCharge({ enrollments, accountsByUser, plansByKey, invoi
 //
 // claim: the autopay_charges row; snapshot: the enrollment the run charged
 // with; live: { invoiceRow (deleted included), enrollment, plan, accountId }
-// re-read now; completedSessions: `complete` Checkout Sessions on the
+// re-read now, plus `siblings`: every other invoice row, deleted included, for
+// the same plan occurrence; completedSessions: `complete` Checkout Sessions on the
 // owner's account (any invoice); now: Date.
 // → { charge: true, invoice, enrollment }
 //   | { charge: false, reason, invoice|null, enrollment|null }
@@ -168,6 +223,8 @@ function liveVerdict({ claim, snapshot, live, completedSessions = [], now = new 
   if (!enrollment.payment_method_id) return no('enrollment_inactive');
   const why = staticIneligibility({ invoice, enrollment, plan, currentAccountId: accountId });
   if (why) return no(why);
+  const siblings = (live && live.siblings) || [];
+  if (siblings.some((r) => r && r.id !== invoice.id && r.data && hasPaymentActivity(r.data))) return no('occurrence_paid');
   const cents = balanceCents(invoice);
   if (cents <= 0) return no('paid');
   const booked = new Set((invoice.payments || []).map((p) => p && p.id));
@@ -220,6 +277,7 @@ module.exports = {
   staticIneligibility,
   liveVerdict,
   balanceCents,
+  occurrenceOf,
   planKey,
   MAX_CLAIMS_PER_USER_PER_DAY,
   WINDOW_START_HOUR_UTC,

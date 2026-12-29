@@ -20,6 +20,12 @@ public extension Canonical {
 
         public var version: Int
         public var tables: [String: String]
+        /// Table → ids of the live cloud records this app could not read. They
+        /// are left out of the snapshot (a copy already on this device stays as
+        /// it was) so the rest can load, and no local change may replace them
+        /// (``NativeSetAsideGuardedPush``). Nil when there are none. Absent
+        /// from files written before it.
+        public var setAside: [String: [String]]?
 
         public init(version: Int = NativeSyncCursor.currentVersion, tables: [String: String] = [:]) {
             self.version = version
@@ -43,6 +49,15 @@ public extension Canonical {
         func advancing(_ table: String, to candidate: String) -> NativeSyncCursor {
             var next = self
             next.tables[table] = Self.later(tables[table], candidate)
+            return next
+        }
+
+        /// Returns a copy whose `table` list is `ids`.
+        func settingAside(_ table: String, _ ids: Set<String>) -> NativeSyncCursor {
+            var next = self
+            var lists = next.setAside ?? [:]
+            lists[table] = ids.isEmpty ? nil : ids.sorted()
+            next.setAside = lists.isEmpty ? nil : lists
             return next
         }
 

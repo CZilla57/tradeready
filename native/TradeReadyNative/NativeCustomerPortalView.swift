@@ -207,7 +207,7 @@ struct NativeCustomerPortalView: View {
                 : "The link is verified but currently disabled — customer cannot access their portal."
         }
         if status == nil {
-            return "Could not reach the portal service. Nothing here claims a published state."
+            return "We couldn't check this customer's portal link, so we can't tell if it's on. Check your connection and try again."
         }
         if localDisplay.token == nil {
             return serverHasLinkWithoutLocalCopy

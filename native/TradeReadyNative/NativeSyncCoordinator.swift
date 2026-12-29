@@ -109,6 +109,45 @@ extension NativeMutationPushing {
 
 extension NativeSupabaseMutationPushService: NativeMutationPushing {}
 
+/// Keeps local changes off the cloud records this app could not read
+/// (``Canonical/NativeSyncCursor/setAside``): this device never saw what they
+/// hold, so a whole-record write or a delete would destroy it. Such a change
+/// is refused like one the server refuses, so the owner sees it with Retry and
+/// Discard. An insert is let through; it never replaces a row.
+struct NativeSetAsideGuardedPush: NativeMutationPushing {
+    let base: any NativeMutationPushing
+    /// The record keys (`table/recordId`) set aside now.
+    let setAsideKeys: @MainActor () -> Set<String>
+
+    func push(
+        sessionBytes: Data,
+        expectedUserSubject: String,
+        items: [Canonical.MutationItem]
+    ) async throws -> NativeMutationPushOutcome {
+        try await push(sessionBytes: sessionBytes, expectedUserSubject: expectedUserSubject, items: items,
+                       forbiddenBeforeRefresh: [])
+    }
+
+    func push(
+        sessionBytes: Data,
+        expectedUserSubject: String,
+        items: [Canonical.MutationItem],
+        forbiddenBeforeRefresh: Set<String>
+    ) async throws -> NativeMutationPushOutcome {
+        let keys = await setAsideKeys()
+        let held = items.filter {
+            $0.insertOnly != true && keys.contains(NativeMutationPushClassification.recordKey($0))
+        }
+        var outcome = try await base.push(
+            sessionBytes: sessionBytes, expectedUserSubject: expectedUserSubject,
+            items: held.isEmpty ? items : items.filter { !held.contains($0) },
+            forbiddenBeforeRefresh: forbiddenBeforeRefresh
+        )
+        outcome.rejected += held.map { NativeMutationRejection(item: $0, statusCode: 409) }
+        return outcome
+    }
+}
+
 /// Phase 12 (12.00b.1, I2): what one push attempt did to the queue, handed
 /// to the rejected-change store before the queue commits the attempt.
 struct NativeMutationPushSettlement: Equatable {

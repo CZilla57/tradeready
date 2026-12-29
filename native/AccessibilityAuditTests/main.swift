@@ -829,6 +829,11 @@ let viewFileInventory: Set<String> = [
     // each entry's type, name and time combined into one VoiceOver element,
     // a titled confirmation dialog for Discard and a text alert for errors.
     "N/NativeRejectedChangesView.swift",
+    // Launch readiness item 3, reviewed: the notice's title and detail are one
+    // VoiceOver element apart from its labelled, full-size dismiss button; text
+    // styles wrap at every Dynamic Type size; `tradeWarningText` glyph and
+    // primary text on the 12% wash. The Settings section is system rows.
+    "N/NativeSetAsideNotice.swift",
     // Phase 12 (12.00b.3, G2), reviewed: a Form sheet whose rate field carries
     // RN's "Income-tax rate percent" label and the Done bar, text-titled method
     // rows with the selected trait, header and footer text that wraps at every
@@ -1726,7 +1731,8 @@ func testSemanticColors(root: URL, sources: [SourceFile]) {
     // 27: Settings › AI Assistant "Remove all keys" (coach spec 2026-10-16 §3.5).
     // 28: Settings › AI Assistant AI DATA SHARING "Withdraw" row button (consent spec §4.4).
     // 29: "Decline booking" on the job behind an online booking.
-    expectEqual(inRowDestructive, 29, "in-row destructive buttons audited")
+    // 30: "Cancel series" on a recurring job.
+    expectEqual(inRowDestructive, 30, "in-row destructive buttons audited")
     if let views = file(sources, "NativeAccessibilityViews.swift") {
         let raw = String(views.raw)
         expect(raw.contains("func nativeDestructiveText() -> some View {\n        modifier(NativeDestructiveText())"),
@@ -1819,7 +1825,7 @@ func testReAuditSites(root: URL, sources: [SourceFile]) {
     // A26: the map stop number is white on a fill capsule.
     if let route = file(sources, "NativeRouteView.swift") {
         let text = String(route.raw)
-        let number = text.range(of: "Text(\"\\(annotation.order)\")").map { String(text[$0.lowerBound...].prefix(600)) } ?? ""
+        let number = text.range(of: "Text(\"\\(order)\")").map { String(text[$0.lowerBound...].prefix(600)) } ?? ""
         expect(number.contains(".background(Color.tradeReadyFill, in: Capsule())"), "map stop number sits on the fill, not on the map (A26)")
     }
 

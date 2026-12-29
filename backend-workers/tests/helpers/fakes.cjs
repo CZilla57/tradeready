@@ -316,17 +316,18 @@ function fakeSupabase(tables = {}, { unique = {}, defaults = {}, failOn = {} } =
         if (!row.id && table !== 'invoices') row.id = require('node:crypto').randomUUID();
         const existing = rowsOf(table);
         let clash = null;
+        let raises = false;
         for (const cols of keySets) {
           if (cols.some((c) => row[c] === undefined || row[c] === null)) continue;
           if (cols.where && !cols.where(row)) continue;
           const key = conflictKey(table, row, cols);
           clash = existing.find((r) => conflictKey(table, r, cols) === key && (!cols.where || cols.where(r)));
-          if (clash) break;
+          if (clash) { raises = !!cols.raises; break; }
         }
         if (!clash && table === 'invoices') clash = existing.find((r) => r.id === row.id);
         if (clash) {
-          if (prefer.includes('ignore-duplicates')) continue;
-          if (prefer.includes('merge-duplicates')) {
+          if (!raises && prefer.includes('ignore-duplicates')) continue;
+          if (!raises && prefer.includes('merge-duplicates')) {
             Object.assign(clash, row);
             out.push(clash);
             db.writes.push({ table, op: 'upsert', row: JSON.parse(JSON.stringify(row)) });
@@ -373,10 +374,13 @@ function fakeSupabase(tables = {}, { unique = {}, defaults = {}, failOn = {} } =
   return db;
 }
 
-// The autopay tables' constraints from 20261003_autopay.sql.
+// The autopay tables' constraints from 20261003_autopay.sql and
+// 20261229_autopay_occurrence_email_retry.sql. `raises: true` marks a
+// constraint on_conflict does not name, so Postgres raises on it instead of
+// ignoring the duplicate.
 const AUTOPAY_UNIQUE = {
   autopay_enrollments: [Object.assign(['user_id', 'recurring_invoice_id'], { where: (r) => r.status === 'active' }), ['checkout_session_id']],
-  autopay_charges: [['user_id', 'invoice_id', 'attempt']],
+  autopay_charges: [['user_id', 'invoice_id', 'attempt'], Object.assign(['user_id', 'recurring_invoice_id', 'occurrence_number'], { raises: true })],
 };
 
 module.exports = {

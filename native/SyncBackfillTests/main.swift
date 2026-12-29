@@ -157,6 +157,15 @@ struct SyncBackfillTests {
         let rerun = try backfill.backfillIfNeeded(subject: subject, snapshot: snapshot, queue: rerunQueue)
         expect(rerun == 15, "after removeAll the backfill runs again")
 
+        // A cloud record the app could not read is never enqueued from the
+        // older copy here: the push would write over it.
+        let guardedQueue = makeQueue("queue-set-aside")
+        let guarded = try makeBackfill("state-set-aside").backfillIfNeeded(
+            subject: subject, snapshot: snapshot, queue: guardedQueue,
+            skipping: Set((snapshot.payload.jobs ?? []).map { "jobs/\($0.id)" }))
+        expect(guarded == 15 - (snapshot.payload.jobs ?? []).count && !guardedQueue.load().contains { $0.table == "jobs" },
+               "set-aside records are skipped; the rest is enqueued")
+
         // Records with no usable id are skipped rather than enqueued unsendable.
         let idlessSnapshot = Canonical.Snapshot(payload: .init(
             jobs: [try model(Canonical.Job.self, "job")]

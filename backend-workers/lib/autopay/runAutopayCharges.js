@@ -5,6 +5,8 @@
 // Never charged twice (D7):
 //   1. CLAIM first: insert autopay_charges (user, invoice, attempt=1) with
 //      on_conflict + ignore-duplicates. No row back → another run has it.
+//      The claim also carries the plan occurrence, unique per owner, so a
+//      second invoice for the same period can't be claimed either.
 //   2. CHARGE with the idempotency key tr-autopay:<invoiceId>:1 and the
 //      claim's stored amount, so a replay sends identical parameters and
 //      Stripe returns the first result (errors included).
@@ -51,7 +53,7 @@ const { recordStripePayment } = require('../stripe/recordPayment.js');
 const { balanceDue, amountPaid, PAID_EPSILON } = require('../paymentMath.js');
 const store = require('./store.js');
 const { OPEN_SESSION_LOOKBACK_SEC, SESSION_LIST_MAX_PAGES, listAllSessions, completedInvoiceSessions } = require('./sessions.js');
-const { selectInvoicesToCharge, selectHousekeeping, liveVerdict, planGoneFor, planKey, WINDOW_DAYS } = require('./selectInvoicesToCharge.js');
+const { selectInvoicesToCharge, selectHousekeeping, liveVerdict, planGoneFor, planKey, occurrenceOf, WINDOW_DAYS } = require('./selectInvoicesToCharge.js');
 const { revokeEnrollment } = require('./revoke.js');
 const { isHardFailure, normalizeFailureReason } = require('./reasons.js');
 const { buildReceiptEmail, buildChargeFailedEmail, ownerChargeProblemAlert } = require('./emails.js');
@@ -65,7 +67,7 @@ const RESUME_AFTER_MS = 5 * 60 * 1000;
 const DAY_MS = 86_400_000;
 // Stand-down reasons after which a found-but-failed PaymentIntent gets no
 // customer pay-link email: there is nothing left to pay.
-const QUIET_REASONS = new Set(['invoice_gone', 'paid']);
+const QUIET_REASONS = new Set(['invoice_gone', 'paid', 'refunded', 'occurrence_paid']);
 
 const enc = encodeURIComponent;
 const chargeKey = (invoiceId) => `tr-autopay:${invoiceId}:1`;
@@ -90,6 +92,13 @@ async function markClaimBestEffort(env, claimId, patch) {
   } catch (err) {
     console.error(`[autopay] charge ${claimId} write failed:`, err.message);
   }
+}
+
+// The claim's plan occurrence: unique in the database, so a duplicate invoice
+// for the same period can never be claimed too.
+function occurrenceColumns(invoice) {
+  const o = occurrenceOf(invoice);
+  return o ? { recurring_invoice_id: o.planId, occurrence_number: o.number } : {};
 }
 
 function manageUrlFor(env, enrollment) {
@@ -344,7 +353,11 @@ async function loadLive(env, claim, enrollment) {
     store.fetchPlanForUser(env, claim.user_id, enrollment.recurring_invoice_id),
     store.fetchStripeAccountId(env, claim.user_id),
   ]);
-  return { invoiceRow, enrollment: liveEnrollment, plan, accountId };
+  const occurrence = occurrenceOf(invoiceRow && invoiceRow.data);
+  const siblings = occurrence
+    ? await store.fetchOccurrenceInvoices(env, claim.user_id, occurrence.planId, occurrence.number)
+    : [];
+  return { invoiceRow, enrollment: liveEnrollment, plan, accountId, siblings };
 }
 
 const cardOf = (enrollment) => ({ brand: enrollment.card_brand, last4: enrollment.card_last4 });
@@ -738,6 +751,7 @@ async function runAutopayCharges(env, { stripeFactory = makeStripe, now = new Da
         user_id: item.enrollment.user_id,
         invoice_id: item.invoice.id,
         enrollment_id: item.enrollment.id,
+        ...occurrenceColumns(item.invoice),
         amount_cents: item.cents,
         status: 'claimed',
       }, { now: ctx.clock() });
@@ -756,6 +770,7 @@ async function runAutopayCharges(env, { stripeFactory = makeStripe, now = new Da
         user_id: item.enrollment.user_id,
         invoice_id: item.invoice.id,
         enrollment_id: item.enrollment.id,
+        ...occurrenceColumns(item.invoice),
         amount_cents: item.cents,
         status: 'skipped',
         failure_code: 'amount_above_authorized',

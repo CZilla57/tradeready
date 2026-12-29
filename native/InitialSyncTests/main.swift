@@ -258,6 +258,25 @@ struct InitialSyncTests {
             )
         }
 
+        // One record that cannot be read must not keep the owner out of the rest.
+        let incompleteLoader = InitialSyncLoader { request in
+            tableName(request) == "jobs"
+                ? (200, try JSONEncoder().encode([
+                    row(id: "j_incomplete", value: .object(["id": .string("j_incomplete")])),
+                    row(id: "j_20260812_precision", value: rich["job"]!)
+                ]))
+                : (200, Data("[]".utf8))
+        }
+        let withIncomplete = try await NativeSupabaseInitialSyncService(
+            supabaseURL: URL(string: "https://project.supabase.co")!,
+            publishableKey: "publishable-key",
+            loader: incompleteLoader
+        ).pullWithWatermarks(
+            sessionBytes: session, expectedUserSubject: subject, localSnapshot: Canonical.Snapshot(payload: .init()))
+        expect(withIncomplete.snapshot.payload.jobs?.map(\.id) == ["j_20260812_precision"],
+               "the readable job loads beside an incomplete one")
+        expect(withIncomplete.setAside == ["jobs": ["j_incomplete"]], "the incomplete job is reported, by table and id")
+
         let rejectedLoader = InitialSyncLoader { _ in (401, Data("{}".utf8)) }
         do {
             _ = try await NativeSupabaseInitialSyncService(

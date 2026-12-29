@@ -59,7 +59,8 @@ struct NativeMutationPushOutcome: Equatable {
     var discarded: [Canonical.MutationItem] = []
     /// Phase 12 (12.00b.2-L, P12-017): guarded changes
     /// (``Canonical/MutationItem/ifUnchangedSince``) the server did not
-    /// apply because the row had been written since this device's pull.
+    /// apply because the row had been written since this device's pull, and
+    /// ``Canonical/MutationItem/insertOnly`` ones whose row already existed.
     /// They are in neither `remaining` nor `rejected`: the change is dropped,
     /// and the coordinator hands them to its settle step so the next pull
     /// fetches the row again (`AppStore.settleRejectedChanges`).
@@ -204,12 +205,13 @@ struct NativeSupabaseMutationPushService {
             let (sentResult, response, body) = await send(request, forbiddenBeforeRefresh: forbiddenBeforeRefresh.contains(key))
             var result = sentResult
             if result == .accepted, Self.isGuarded(item) {
-                switch Self.guardedRowsWritten(body) {
+                switch Self.rowsWritten(body) {
                 case 1?:
                     break
                 case 0?:
                     // The row was written after this device's pull (or is
-                    // gone): nothing was applied. Drop the change; the next
+                    // gone), or an insert found it already there: nothing was
+                    // applied. Drop the change; the next
                     // pull fetches the row.
                     #if canImport(os)
                     mutationPushLog.notice("TradeReadyMutationPush stage=superseded table=\(item.table, privacy: .public)")
@@ -285,15 +287,16 @@ struct NativeSupabaseMutationPushService {
         return (NativeMutationPushClassification.classify(response, forbiddenBeforeRefresh: forbiddenBeforeRefresh), response, body)
     }
 
+    /// A write the server may decline to apply, and says so in its body.
     private static func isGuarded(_ item: Canonical.MutationItem) -> Bool {
-        item.op == .upsert && item.ifUnchangedSince != nil
+        item.op == .upsert && (item.ifUnchangedSince != nil || item.insertOnly == true)
     }
 
-    /// How many rows a guarded PATCH wrote: the length of the
+    /// How many rows a guarded PATCH or an insert wrote: the length of the
     /// `return=representation` array (`[{"id":…}]` or `[]`), or nil when the
     /// body is not such an array. The filter is on the primary key, so it is
     /// 0 or 1.
-    private static func guardedRowsWritten(_ body: Data) -> Int? {
+    private static func rowsWritten(_ body: Data) -> Int? {
         guard body.count <= 64 * 1024,
               case let .array(rows)? = try? JSONDecoder().decode(Canonical.JSONValue.self, from: body),
               rows.count <= 1
@@ -316,7 +319,7 @@ struct NativeSupabaseMutationPushService {
         accessToken: String
     ) throws -> URLRequest {
         switch item.op {
-        case .upsert where Self.isGuarded(item):
+        case .upsert where item.ifUnchangedSince != nil:
             return try guardedUpdateRequest(for: item, subject: subject, accessToken: accessToken)
         case .upsert:
             return try upsertRequest(for: item, subject: subject, accessToken: accessToken)
@@ -368,10 +371,16 @@ struct NativeSupabaseMutationPushService {
             ])
         }
 
-        var request = try baseRequest(path: "rest/v1/\(item.table)")
+        // An insert that finds the row there leaves it alone and returns no
+        // rows (a replay after a lost acknowledgement does too, and the
+        // refetch that follows brings back the row it wrote).
+        let insertOnly = item.insertOnly == true
+        var request = try baseRequest(path: "rest/v1/\(item.table)", select: insertOnly ? "id" : nil)
         request.httpMethod = "POST"
         request.setValue(
-            "resolution=merge-duplicates,return=minimal",
+            insertOnly
+                ? "resolution=ignore-duplicates,return=representation"
+                : "resolution=merge-duplicates,return=minimal",
             forHTTPHeaderField: "Prefer"
         )
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -462,11 +471,13 @@ struct NativeSupabaseMutationPushService {
         return request
     }
 
-    private func baseRequest(path: String) throws -> URLRequest {
-        guard let components = URLComponents(
+    private func baseRequest(path: String, select: String? = nil) throws -> URLRequest {
+        guard var components = URLComponents(
             url: supabaseURL.appending(path: path),
             resolvingAgainstBaseURL: false
-        ), let url = components.url else { throw NativeMutationPushError.invalidConfiguration }
+        ) else { throw NativeMutationPushError.invalidConfiguration }
+        if let select { components.queryItems = [URLQueryItem(name: "select", value: select)] }
+        guard let url = components.url else { throw NativeMutationPushError.invalidConfiguration }
         var request = URLRequest(url: url)
         request.setValue(publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

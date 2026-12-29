@@ -17,6 +17,12 @@ struct NativeRouteView: View {
     @State private var stops: [NativeRouteStop] = []
     @State private var preview: NativeRouteMapPreview?
     @State private var isLoadingPreview = false
+    /// One runner for the screen: it drops the answer to an older request, so
+    /// a slow lookup cannot replace the route for a newer order.
+    @State private var previewRunner = NativeRoutePreviewRunner(
+        geocoder: NativeMapKitRouteGeocoder(),
+        directions: NativeMapKitRouteDirections()
+    )
     @State private var showingHandoffFailure = false
     @State private var handoffFailureMessage = ""
     @State private var didLoad = false
@@ -91,7 +97,7 @@ struct NativeRouteView: View {
     private var routeContent: some View {
         VStack(spacing: 0) {
             // Map preview section
-            if let preview, !preview.legs.isEmpty || !preview.failures.isEmpty {
+            if let preview, !preview.waypoints.isEmpty || !preview.failures.isEmpty {
                 MapPreviewView(preview: preview, stops: stops)
                     .nativeContentColumnFrame()
             } else if isLoadingPreview {
@@ -157,16 +163,13 @@ struct NativeRouteView: View {
     private func refreshPreview() {
         isLoadingPreview = true
         Task {
-            let runner = NativeRoutePreviewRunner(
-                geocoder: NativeMapKitRouteGeocoder(),
-                directions: NativeMapKitRouteDirections()
-            )
-            let result = await runner.preview(
+            // nil: a newer request replaced this one and will deliver instead.
+            guard let result = await previewRunner.preview(
                 stops: stops,
                 originAddress: businessAddress,
                 ownerID: store.ownerID ?? "",
                 dateString: dateString
-            )
+            ) else { return }
             await MainActor.run {
                 preview = result
                 isLoadingPreview = false
@@ -220,7 +223,7 @@ private struct MapPreviewView: View {
                     Label("Partial", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(Color.tradeWarningText)
-                } else if preview.hasNoPreview {
+                } else if preview.hasNoPreview && !preview.failures.isEmpty {
                     Label("Unavailable", systemImage: "xmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -232,27 +235,29 @@ private struct MapPreviewView: View {
             }
             .padding(.horizontal)
 
-            if preview.isComplete || preview.isPartial {
-                Map(initialPosition: mapCameraPosition) {
+            if !preview.waypoints.isEmpty {
+                Map(initialPosition: .automatic) {
                     ForEach(routeAnnotations) { annotation in
                         Annotation(annotation.title, coordinate: annotation.coordinate) {
                             VStack(spacing: 2) {
-                                Image(systemName: "mappin.circle.fill")
+                                Image(systemName: annotation.order == nil ? "house.circle.fill" : "mappin.circle.fill")
                                     .font(.title)
                                     .foregroundStyle(Color.tradeReady)
                                     .background(.white, in: Circle())
-                                Text("\(annotation.order)")
-                                    .font(.caption2.bold())
-                                    .foregroundStyle(.white)
-                                    // 11.10b A26: white on the map tiles had no
-                                    // guaranteed contrast; it sits on the fill.
-                                    .padding(.horizontal, 5)
-                                    .background(Color.tradeReadyFill, in: Capsule())
+                                if let order = annotation.order {
+                                    Text("\(order)")
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(.white)
+                                        // 11.10b A26: white on the map tiles had no
+                                        // guaranteed contrast; it sits on the fill.
+                                        .padding(.horizontal, 5)
+                                        .background(Color.tradeReadyFill, in: Capsule())
+                                }
                             }
                         }
                     }
-                    ForEach(routePolylines) { poly in
-                        MapPolyline(coordinates: poly.coordinates)
+                    ForEach(preview.legs, id: \.toStopID) { leg in
+                        MapPolyline(coordinates: leg.path.map(\.clCoordinate))
                             .stroke(Color.tradeReady, lineWidth: 3)
                     }
                 }
@@ -287,41 +292,20 @@ private struct MapPreviewView: View {
         .padding(.vertical, 8)
     }
 
+    /// One pin per address found, numbered as in the stop list below the map.
     private var routeAnnotations: [RouteAnnotation] {
-        var annotations: [RouteAnnotation] = []
-        let navigable = stops.filter(\.hasUsableAddress)
-        for (index, stop) in navigable.enumerated() {
-            guard let coordinate = previewCoordinate(for: stop.id) else { continue }
-            annotations.append(RouteAnnotation(
-                id: stop.id,
-                title: stop.title,
-                coordinate: coordinate,
+        preview.waypoints.compactMap { waypoint in
+            guard let stopID = waypoint.stopID else {
+                return RouteAnnotation(id: "origin", title: "Start", coordinate: waypoint.coordinate.clCoordinate, order: nil)
+            }
+            guard let index = stops.firstIndex(where: { $0.id == stopID }) else { return nil }
+            return RouteAnnotation(
+                id: "stop-\(stopID)",
+                title: stops[index].title,
+                coordinate: waypoint.coordinate.clCoordinate,
                 order: index + 1
-            ))
+            )
         }
-        return annotations
-    }
-
-    private var routePolylines: [RoutePolyline] {
-        var polylines: [RoutePolyline] = []
-        for leg in preview.legs {
-            guard let fromCoord = previewCoordinate(for: leg.fromStopID ?? "origin"),
-                  let toCoord = previewCoordinate(for: leg.toStopID) else { continue }
-            polylines.append(RoutePolyline(coordinates: [fromCoord, toCoord]))
-        }
-        return polylines
-    }
-
-    private func previewCoordinate(for stopID: String) -> CLLocationCoordinate2D? {
-        // Note: In production, we'd need to cache coordinates from the preview runner.
-        // For now, return nil to avoid re-geocoding. The preview legs already have estimates.
-        // The map would need coordinate caching in the runner for full polyline support.
-        return nil
-    }
-
-    private var mapCameraPosition: MapCameraPosition {
-        // Default camera - would be refined with actual coordinates
-        .automatic
     }
 }
 
@@ -329,12 +313,8 @@ private struct RouteAnnotation: Identifiable {
     let id: String
     let title: String
     let coordinate: CLLocationCoordinate2D
-    let order: Int
-}
-
-private struct RoutePolyline: Identifiable {
-    let id = UUID()
-    let coordinates: [CLLocationCoordinate2D]
+    /// nil for the business address the route starts from.
+    let order: Int?
 }
 
 // MARK: - List Header View

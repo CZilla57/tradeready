@@ -1,16 +1,16 @@
 # Launch readiness handoff
 
-Written 2026-12-28. Covers what is still open after the launch-readiness review.
+Written 2026-12-28, updated 2026-12-29. Covers what is still open after the launch-readiness review.
 Line numbers are from commit `bb58bfa5`; search for the function name if they moved.
 
 ## Where things stand
 
 - Live on the App Store: 2.0.0 (build 16), since 2026-11-21.
 - Next release: 2.0.1 (build 17). Not uploaded as of this writing. The owner uploads it.
-- Code: local branch `fix/launch-readiness`, `bb58bfa5`. Not pushed, not merged. It is
-  87 commits ahead of `origin/master`, so this Mac holds the only copy of that work.
+- Code: local branch `fix/launch-readiness`. Not pushed, not merged. It is about
+  90 commits ahead of `origin/master`, so this Mac holds the only copy of that work.
 - Server: the live Worker (`67970d5e-c6fb-4175-b5b1-26ae72eabcdc`) was deployed from
-  `c7b14d5b`. Nothing in `backend-workers/` or `supabase/` changed in `bb58bfa5`.
+  `c7b14d5b`. The 2026-12-29 changes below are not on it.
 - Database: `20260920`, `20260921`, `20260922` and `20261228` were applied on 2026-12-28
   (reported by the session that applied them). The other migrations have not been
   confirmed live; see "Owner tasks".
@@ -24,70 +24,87 @@ Already fixed, do not redo: saved emergency/travel/tax pricing, mileage and 2027
 figures, the January tax card, declining a booking, the estimate PDF attachment, coach
 recovery, Siri phrases, deposits replacing the bill, and reschedules reaching customers.
 
+## Fixed on 2026-12-29 (committed, not deployed)
+
+These changes are committed on `fix/launch-readiness`, not pushed. They need two database changes,
+a Worker deploy and the 2.0.1 app build before customers see them.
+
+**Order matters.** Apply both migrations, then deploy the Worker, then release the app:
+
+1. `supabase/migrations/20261229_autopay_occurrence_email_retry.sql`. Without it the new Worker
+   stops autopay, invoice emails and reminders.
+2. `supabase/migrations/20261230_recurring_records.sql`. Without it the new Worker creates no
+   recurring visits or invoices and logs an error every 15 minutes; everything else works.
+
+The current Worker runs safely with both applied. After each one, run its check (read-only; no rows
+means it worked): `supabase/verify/autopay_occurrence_email_retry.sql` and
+`supabase/verify/recurring_records.sql`.
+
+1. **Autopay charging twice for one period.** Reproduced in a test, then fixed.
+   - The database now allows one charge per customer, plan, period and attempt, whatever the
+     invoice ID.
+   - The refund suspicion was half right. A refunded autopay charge was already safe. A payment
+     made on the pay page, then refunded and voided, was charged again to the saved card. Neither
+     is charged now.
+   - Plan invoices get the same ID on every device (`NativeRecurringInvoices.invoiceID`), so two
+     devices make one invoice. A device that was offline only adds its copy if the cloud has none,
+     so it cannot undo a payment, an edit or a deletion.
+   - A device still on 2.0.0 uses the old IDs. It can still create a duplicate invoice, but
+     autopay will charge only one of them. The old React Native app cannot read the issue date
+     from the new IDs.
+2. **Failed automatic emails.** A failed invoice email or reminder is retried after about
+   15 minutes, 1 hour, 4 hours and 12 hours (`backend-workers/lib/emailRetry.js`). After five
+   attempts the owner gets an alert. An email that may already have gone out is only resent with
+   the same Resend key, within the 24 hours Resend remembers it, so the customer gets one copy.
+   Emails that failed before this change are not resent.
+3. **One incomplete record blocking the app.** The app loads everything it can read and lists the
+   rest in a notice and in Settings › Cloud Sync. It never writes over or deletes a record it could
+   not read: a change to an older copy waits in Cloud Sync with Retry and Discard.
+   - Still blocks the app: business settings that cannot be read, or a record that belongs to
+     another account (on purpose).
+   - Known limit: an edit already waiting on a device when a record turns unreadable is still sent,
+     because the app sends its changes before it reads new ones.
+   - Known limit: an unreadable invoice's number is not known, so a new invoice could reuse it.
+4. **Smaller fixes.**
+   - Both upload scripts now use 2.0.1 and build 17, and pass the PostHog key (and the host, if set).
+     The upload wizard asks for the key. Check App Privacy in App Store Connect before turning
+     analytics on.
+   - A portal request now reaches the owner as "Reschedule requested", "Cancellation requested" or
+     "New work request", with the job named.
+   - The route map shows numbered pins and the roads between them.
+   - Bookable times read every job and every held slot, not just the first page.
+   - The confusing sentence on the booking and customer portal link screens is reworded.
+
+5. **Recurring jobs and invoices no longer wait for the app to be opened.** The owner chose: the
+   server creates them, visits appear 60 days ahead, and pausing or cancelling removes upcoming
+   visits the owner hasn't changed.
+   - The Worker does this every 15 minutes, before autopay and invoice emails
+     (`backend-workers/lib/recurring/`). The app also asks for it right after a plan syncs
+     (`POST /api/recurring/run`), so changes show quickly.
+   - A visit stays if the owner changed or moved it, or if it has a photo, form, invoice, expense or
+     trip. Today's and past visits always stay. A visit the owner deleted is never made again.
+   - Resuming puts the visits back. Dates that passed while paused are skipped, and don't use up a
+     "number of jobs" limit.
+   - Changing how often a plan repeats moves the unchanged visits to the new dates.
+   - Plan invoices are created on their date, not ahead, with a payment link when Stripe is
+     connected. As before, only the newest is emailed when several are overdue.
+   - The app and server give a visit or invoice the same ID, so there is only ever one. The app still
+     creates what is due if the server hasn't. Both check the same examples
+     (`native/RecurringJobTests/Fixtures/recurring-vectors.json`); change the two together.
+   - The recurring jobs screen has a new "Cancel series" button, and Pause explains what it removes.
+   - Known limit: the owner's time zone is only known if they saved booking hours. Otherwise the
+     server uses Hawaii time, so a plan invoice can appear a few hours into the day.
+   - Known limit: an automatic invoice email waits up to 24 hours for the app to make the PDF, then
+     goes out without one.
+   - Known limit: an invoice made by hand on an offline phone can get the same number as one the
+     server made meanwhile.
+   - Reminders to confirm tomorrow's job cover a series' nearest 20 visits, because the app may only
+     have 60 notifications waiting.
+   - Money's revenue forecast counts every scheduled job, so it now includes 60 days of visits.
+
 ## Fix next
 
-Ordered by risk. "Confirmed" means the cause was read in the current code. None of these
-has been reproduced live.
-
-### 1. Autopay could charge a customer twice for one period (confirmed, part suspected)
-
-- Cause: each device gives a generated recurring invoice its own new ID (`makeInvoiceID()`,
-  `native/TradeReadyNative/Domain/NativeRecurringInvoices.swift:99`). The duplicate check on
-  `(recurringInvoiceId, occurrenceNumber)` only sees invoices already on that device.
-- The server claims charges by invoice ID and does not compare occurrence numbers
-  (`backend-workers/lib/autopay/selectInvoicesToCharge.js`, `backend-workers/lib/autopay/store.js:216`).
-- Result: two devices that both generate the same period before syncing make two invoices,
-  and both can be charged.
-- Fix: make the server allow one charge per user, plan and occurrence. Deriving the invoice ID
-  from the plan and occurrence would also stop the duplicate invoice.
-- Suspected only: a payment refunded in Stripe and voided in the app within the 7-day charge
-  window might be charged again. The claim check may already prevent this. Write the test first.
-
-### 2. Failed automatic emails are never retried (confirmed)
-
-- Files: `backend-workers/lib/sendInvoiceEmails.js`, `backend-workers/lib/sendReminders.js`.
-- Cause: the log row is inserted before sending. If the send fails, the row is marked `failed`,
-  and any existing row blocks that invoice from then on.
-- Result: one email outage means the customer never gets the invoice or reminder, and the owner
-  is not told.
-- Fix: retry `failed` rows a limited number of times, then tell the owner. A row stuck at
-  `pending` may have been sent, so do not resend it blindly. Resend's idempotency keys may
-  help; check its docs. Needs a Worker deploy.
-
-### 3. One incomplete cloud record blocks the whole app (reproduced on a local stand-in server)
-
-- File: `native/TradeReadyNative/NativeInitialSync.swift:273`.
-- A job without `notes` stopped the app at "Cloud data unavailable" (`canonical-apply/jobs`).
-  It recovered once the record was repaired. A user could not repair it themselves.
-- The web portal writes every required job field and the Worker writes no jobs, so no way to
-  cause this for jobs is known. Other record types were not checked.
-- Decide first: skipping a bad record must not let the app overwrite or delete it. A safe shape is
-  to set it aside, load the rest, and show a notice.
-
-### 4. Recurring jobs and invoices appear only when the app is opened (confirmed)
-
-- Files: `native/TradeReadyNative/Domain/NativeRecurringJobs.swift:63`, and
-  `runRecurringJobGeneration` and `refreshRecurringInvoices` in `native/TradeReadyNative/AppStore.swift`.
-- Results: a visit due next week is not on the calendar yet. Invoices created more than 7 days
-  after their due date are not charged by autopay.
-- This is a larger project: either generate ahead of time in the app, or move generation to the
-  server. Do item 1 first, because server generation adds another source of duplicates.
-
-### 5. Smaller fixes
-
-- Upload script: `scripts/testflight-upload-wizard.sh:233` still defaults to 2.0.0 and build 16.
-- Analytics: the upload scripts never pass the PostHog key or host, so analytics is off in every
-  scripted build. `native/Info.plist` expects `TRADEREADY_POSTHOG_API_KEY` and
-  `TRADEREADY_POSTHOG_HOST`.
-- Portal follow-ups: a customer's change request from the portal is emailed to the owner as
-  "New quote request" (`backend-workers/lib/estimate/portalRequest.js:109` calls `notifyOwner` in
-  `backend-workers/lib/booking/notifyOwner.js`).
-- Route map: it never shows pins or lines, because `previewCoordinate` in
-  `native/TradeReadyNative/NativeRouteView.swift` always returns nil.
-- Bookable times: `fetchJobsData` in `backend-workers/lib/booking/store.js` reads one page of jobs.
-  If the database caps results (often 1,000), a busy owner could be double-booked. Use `sbGetAll`
-  from `backend-workers/lib/autopay/store.js`.
-- Booking link screen: "Nothing here claims a published state" is hard to follow. Reword it.
+Nothing from the review is left to build. The open items are the decisions and tasks below.
 
 ## Owner decisions
 
@@ -100,8 +117,9 @@ has been reproduced live.
 
 ## Owner tasks
 
-- Upload 2.0.1: run the upload script and type version `2.0.1` and build `17`. Do not press Enter
-  for the defaults. Paste the Sentry DSN when asked, or crash reporting will be off.
+- Upload 2.0.1: run `scripts/testflight-upload-wizard.sh`. The defaults are now 2.0.1 and build 17.
+  Paste the Sentry DSN when asked, or crash reporting will be off.
+- Server: apply the two new migrations, then deploy the Worker, in that order (see above).
 - Database: run `supabase/verify/missing_objects.sql` in the Supabase SQL editor. It only reads.
   No rows means nothing is missing.
 - Back up the code by pushing `fix/launch-readiness` to GitHub.
@@ -113,8 +131,24 @@ has been reproduced live.
   - [ ] Approve a test estimate; the owner gets a notice.
   - [ ] Decline a booking, and reschedule another; the customer gets both emails.
   - [ ] Turn the booking link off and on.
+  - [ ] Set up a weekly repeat; visits for 60 days appear within a minute. Pause it; they go. Resume
+        it; they come back.
 
 ## What was tested
+
+The 2026-12-29 changes:
+
+- All 148 native suites pass. A late change to job reminders was followed by a rerun of the 28
+  suites that include it. The Release build succeeds. Worker tests (779) and Jest (3,529) pass. The
+  web portal's tests were not rerun because its code did not change.
+- Both migrations were applied twice to a throwaway local Postgres, and their checks found nothing
+  missing. The recurring function was exercised there too
+  (`supabase/verify/local/recurring_records_test.sql`).
+- Not tested: the new notice, the route map and the recurring jobs prompts on a screen, the Worker
+  and the recurring function together on a real Supabase project, a real autopay charge, a real
+  failed email, or anything against the live database.
+
+Before that:
 
 - `bb58bfa5`: all 150 native suites pass (two needed a rerun), the Release build succeeds, and the
   web portal's screen and UI tests pass (193).

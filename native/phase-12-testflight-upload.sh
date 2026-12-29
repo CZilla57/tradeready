@@ -16,7 +16,11 @@
 # Optional: TRADEREADY_SENTRY_DSN, when set in the environment, is passed to the
 # archive as the build setting of the same name (Info.plist key
 # TradeReadySentryDSN). Without it the build ships with crash reporting off.
-# The value is never printed or logged here; the dry run names the variable only.
+# TRADEREADY_POSTHOG_API_KEY and TRADEREADY_POSTHOG_HOST work the same way
+# (Info.plist keys TradeReadyPostHogAPIKey and TradeReadyPostHogHost). Without
+# the key the build ships with analytics off; without the host the app uses its
+# default (NativeAnalyticsGate.defaultHost).
+# The values are never printed or logged here; the dry run names the variables only.
 # This script is never to be invoked with --execute or with those variables
 # set by an agent (global constraints; task 14 brief). It exists so the
 # owner can run one command later, and so its dry-run and refusal paths have
@@ -183,6 +187,12 @@ PLIST
   else
     echo "Warning: TRADEREADY_SENTRY_DSN is not set; this build will have crash reporting off." >&2
   fi
+  if [ -n "${TRADEREADY_POSTHOG_API_KEY:-}" ]; then
+    set -- "$@" TRADEREADY_POSTHOG_API_KEY="$TRADEREADY_POSTHOG_API_KEY"
+    [ -z "${TRADEREADY_POSTHOG_HOST:-}" ] || set -- "$@" TRADEREADY_POSTHOG_HOST="$TRADEREADY_POSTHOG_HOST"
+  else
+    echo "Warning: TRADEREADY_POSTHOG_API_KEY is not set; this build will have analytics off." >&2
+  fi
   if ! xcodebuild "$@" -allowProvisioningUpdates archive; then
     echo "Archive failed. Nothing was exported or uploaded. Archive dir (if partially written): $ARCHIVE_DIR" >&2
     exit 1
@@ -230,6 +240,11 @@ if [ -n "${TRADEREADY_SENTRY_DSN:-}" ]; then
 else
   SENTRY_NOTE='TRADEREADY_SENTRY_DSN is NOT set: with --execute the build would have crash reporting off. Export it first to add TRADEREADY_SENTRY_DSN="$TRADEREADY_SENTRY_DSN" to the archive.'
 fi
+if [ -n "${TRADEREADY_POSTHOG_API_KEY:-}" ]; then
+  POSTHOG_NOTE='With --execute the archive also gets TRADEREADY_POSTHOG_API_KEY="$TRADEREADY_POSTHOG_API_KEY" (variable is set; value not shown).'
+else
+  POSTHOG_NOTE='TRADEREADY_POSTHOG_API_KEY is NOT set: with --execute the build would have analytics off. Export it first (and TRADEREADY_POSTHOG_HOST if not the default) to add it to the archive.'
+fi
 
 cat <<EOF
 DRY RUN — no command below has been executed. Nothing was archived, exported or
@@ -250,6 +265,8 @@ $(sed 's/^/  /' "$EXPORT_OPTIONS_PLIST")
     -allowProvisioningUpdates archive
 
    $SENTRY_NOTE
+
+   $POSTHOG_NOTE
 
 2. Check the numbers the archive carries (app and widget extension):
 

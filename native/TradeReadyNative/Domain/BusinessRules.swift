@@ -301,7 +301,6 @@ final class LocalIDGenerator {
     private let nowMilliseconds: () -> Int64
     private let randomBase36: () -> String
     private var counters: [String: Int] = [:]
-    private var lastGeneratedInvoiceMilliseconds: Int64 = 0
     private var lastJobMilliseconds: Int64 = 0
     private var lastManualInvoiceMilliseconds: Int64 = 0
     private var lastMaterialMilliseconds: Int64 = 0
@@ -332,18 +331,6 @@ final class LocalIDGenerator {
 
     /// Manual invoice creation uses the bare millisecond timestamp.
     func manualInvoiceID() -> String { monotonicTimestamp(prefix: "", last: &lastManualInvoiceMilliseconds) }
-
-    func generatedInvoiceID() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        let current = max(nowMilliseconds(), lastGeneratedInvoiceMilliseconds + 1)
-        lastGeneratedInvoiceMilliseconds = current
-        return "inv\(current)"
-    }
-
-    func recurringJobID(ruleID: String, occurrence: Int) -> String {
-        "j\(nowMilliseconds())_\(ruleID)_\(occurrence)"
-    }
 
     func expenseID() -> String { "\(nowMilliseconds())\(suffix(length: 5))" }
     func tripID() -> String { "\(nowMilliseconds())\(suffix(length: 5))" }

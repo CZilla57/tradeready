@@ -420,6 +420,13 @@ final class AppStore: ObservableObject {
     /// Phase 12 (12.00b.1, I2; owner decision D3): the changes the server
     /// refused that are waiting for Retry or Discard in Settings › Cloud Sync.
     @Published private(set) var rejectedChanges: [NativeRejectedChange] = []
+    /// Table → ids of the cloud records this app could not read
+    /// (`Canonical.NativeSyncCursor.setAside`), for the notice and for the
+    /// guard that keeps local changes off them.
+    @Published private(set) var setAsideRecords: [String: [String]] = [:]
+    /// Whether this process has read the set-aside records again: an app
+    /// update may be able to read what the last version could not.
+    private var setAsideRecordsRechecked = false
 
     private let fileURL: URL
     private let repository: Canonical.SnapshotRepository
@@ -667,6 +674,9 @@ final class AppStore: ObservableObject {
     private let injectedChangeOrderApprovalLinkService: (any NativeChangeOrderApprovalLinking)?
     private let injectedInvoiceDeliveryService: (any NativeInvoiceDelivering)?
     private let injectedAutopayService: (any NativeAutopayServing)?
+    private let injectedRecurringRunService: (any NativeRecurringRunning)?
+    private var recurringRunRequested = false
+    private var recurringRunTask: Task<Void, Never>?
     private var autopayStatusFetchedAt: Date?
     /// Every status read and every local removal takes the next number; a
     /// read applies only while it is still the newest, so a read that began
@@ -825,6 +835,7 @@ final class AppStore: ObservableObject {
         changeOrderApprovalLinkService: (any NativeChangeOrderApprovalLinking)? = nil,
         invoiceDeliveryService: (any NativeInvoiceDelivering)? = nil,
         autopayService: (any NativeAutopayServing)? = nil,
+        recurringRunService: (any NativeRecurringRunning)? = nil,
         advisoryAITransport: (any NativeAdvisoryAITransport)? = nil,
         coachTransport: NativeCoachTransport? = nil,
         onDeviceCoach: (any NativeOnDeviceCoachGenerating)? = nil,
@@ -858,6 +869,7 @@ final class AppStore: ObservableObject {
         self.injectedChangeOrderApprovalLinkService = changeOrderApprovalLinkService
         self.injectedInvoiceDeliveryService = invoiceDeliveryService
         self.injectedAutopayService = autopayService
+        self.injectedRecurringRunService = recurringRunService
         self.advisoryAITransport = advisoryAITransport ?? NativeAITransport.live()
         // Spec 2026-10-16 §5.1: the on-device tier rides on the coach
         // transport. An injected transport keeps its own generator; one
@@ -899,6 +911,7 @@ final class AppStore: ObservableObject {
             files: rejectedChangeFiles ?? NativeProtectedRejectedChangeFiles()
         )
         self.syncStatus = NativeSyncStatus(pendingCount: self.mutationQueue.load().count)
+        self.setAsideRecords = self.syncCursorStore.load().setAside ?? [:]
         // Phase 12 (L286.5b): a step whose file marker could not be written
         // was recorded in the Keychain instead; it is pending from launch.
         for step in Canonical.SnapshotRepository.BoundaryStep.allCases {
@@ -2235,6 +2248,13 @@ final class AppStore: ObservableObject {
     private func deliverNativeInvoice(invoiceID: String) async {
         #if canImport(UIKit)
         guard !invoiceDeliveryInFlight.contains(invoiceID) else { return }
+        // A maintenance-plan invoice still waiting for its insert: another
+        // device may have made it first. Saving a payment link now would turn
+        // the insert into a write over that copy, so wait for the insert
+        // (`settleRejectedChanges` calls back).
+        guard !mutationQueue.load().contains(where: {
+            $0.table == "invoices" && $0.recordId == invoiceID && $0.insertOnly == true
+        }) else { return }
         invoiceDeliveryInFlight.insert(invoiceID)
         defer { invoiceDeliveryInFlight.remove(invoiceID) }
         guard let service = configuredInvoiceDeliveryService(), let credentials = currentSyncCredentials(),
@@ -4507,8 +4527,6 @@ final class AppStore: ObservableObject {
 
     // MARK: - Recurring jobs
 
-    private static let recurringJobIDGenerator = LocalIDGenerator()
-
     /// The stored recurrence rules. There is no UI-model projection yet (the
     /// Batch 2 manager owns that); mutations here work on canonical records
     /// directly, exactly as the sync merge does.
@@ -4521,8 +4539,14 @@ final class AppStore: ObservableObject {
         return recurringJobRules.first(where: { $0.id == recurringID })
     }
 
-    func latestGeneratedJob(forRecurringID recurringID: String) -> Job? {
-        guard let record = snapshot.payload.jobs?.last(where: { $0.recurringJobId == recurringID }) else { return nil }
+    /// The series' next visit that isn't finished, or its latest one when none
+    /// is coming up. Visits exist 60 days ahead, so the newest record is not it.
+    func nextVisit(forRecurringID recurringID: String, today: String = NativeRecurringJobs.todayString()) -> Job? {
+        let visits = (snapshot.payload.jobs ?? [])
+            .filter { $0.recurringJobId == recurringID }
+            .sorted { ($0.scheduledDate ?? "", $0.occurrenceNumber ?? 0) < ($1.scheduledDate ?? "", $1.occurrenceNumber ?? 0) }
+        let next = visits.first { ($0.scheduledDate ?? "") >= today && ["scheduled", "in_progress"].contains($0.status) }
+        guard let record = next ?? visits.last else { return nil }
         return try? CanonicalUIAdapters.job(from: record)
     }
 
@@ -4578,10 +4602,13 @@ final class AppStore: ObservableObject {
 
     /// Replaces a rule wholesale. The fresh canonical record is resolved by
     /// id first, so an update for a rule a sync pull just removed fails
-    /// instead of resurrecting it.
+    /// instead of resurrecting it. The server's record of its visits no longer
+    /// fits an edited rule; the server works it out again after the sync.
     @discardableResult
-    func updateRecurringJob(_ rule: Canonical.RecurringJob) -> Bool {
+    func updateRecurringJob(_ edited: Canonical.RecurringJob) -> Bool {
         guard ensurePersistenceWritable() else { return false }
+        var rule = edited
+        rule.preservation.unknownFields[NativeRecurringJobs.visitPlanKey] = nil
         do {
             var updated = snapshot
             var records = updated.payload.recurringJobs ?? []
@@ -4601,8 +4628,8 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// Deletes a rule. Generated occurrences stay untouched — they are
-    /// ordinary jobs once created, matching the RN cancel-series behavior.
+    /// Cancels a series. After the sync the server removes its upcoming visits
+    /// the owner hasn't changed; past, today's and changed visits stay.
     @discardableResult
     func deleteRecurringJob(id: String) -> Bool {
         guard ensurePersistenceWritable() else { return false }
@@ -4623,7 +4650,9 @@ final class AppStore: ObservableObject {
     }
 
     /// Pauses a rule against the fresh canonical record. Paused rules
-    /// generate nothing until resumed; already-paused is a no-op success.
+    /// generate nothing until resumed, and after the sync the server removes
+    /// their upcoming visits the owner hasn't changed. Already-paused is a
+    /// no-op success.
     @discardableResult
     func pauseRecurringJob(id: String) -> Bool {
         guard ensurePersistenceWritable() else { return false }
@@ -4645,18 +4674,17 @@ final class AppStore: ObservableObject {
         }
     }
 
-    /// Resumes a paused rule against the fresh canonical record. Elapsed due
-    /// dates generate on the next generation pass (catch-up), mirroring the
-    /// RN engine which keys off `nextDueDate <= today`.
+    /// Resumes a paused rule against the fresh canonical record. Dates that
+    /// passed while it was paused are skipped (``NativeRecurringJobs/resumed``).
     @discardableResult
-    func resumeRecurringJob(id: String) -> Bool {
+    func resumeRecurringJob(id: String, today: String = NativeRecurringJobs.todayString()) -> Bool {
         guard ensurePersistenceWritable() else { return false }
         do {
             var updated = snapshot
             var records = updated.payload.recurringJobs ?? []
             guard let index = records.firstIndex(where: { $0.id == id }) else { return false }
             guard !records[index].isActive else { return true }
-            records[index].isActive = true
+            records[index] = NativeRecurringJobs.resumed(records[index], jobs: updated.payload.jobs ?? [], today: today)
             let result = records[index]
             updated.payload.recurringJobs = records
             try repository.save(updated)
@@ -4686,8 +4714,8 @@ final class AppStore: ObservableObject {
             rules: snapshot.payload.recurringJobs ?? [],
             jobs: snapshot.payload.jobs ?? [],
             today: resolvedToday,
-            makeJobID: { ruleID, occurrence in
-                Self.recurringJobIDGenerator.recurringJobID(ruleID: ruleID, occurrence: occurrence)
+            makeJobID: { [ownerID = authenticatedUserSubject ?? ""] ruleID, occurrence in
+                NativeRecurringJobs.jobID(ownerID: ownerID, ruleID: ruleID, occurrence: occurrence)
             },
             calendar: calendar
         )
@@ -4709,7 +4737,7 @@ final class AppStore: ObservableObject {
             try repository.save(updated)
             try apply(updated)
             for job in generation.newJobs {
-                enqueueUpsert(table: "jobs", recordId: job.id, record: job)
+                enqueueUpsert(table: "jobs", recordId: job.id, record: job, insertOnly: true)
             }
             for rule in generation.updatedRules {
                 enqueueUpsert(table: "recurringJobs", recordId: rule.id, record: rule)
@@ -4743,7 +4771,7 @@ final class AppStore: ObservableObject {
     /// it can repeat an occurrence another device already generated, and an
     /// occurrence generated during the initial-sync await is dropped by that
     /// commit while it stays queued, so it would be generated again under a
-    /// new id (job ids carry a timestamp; invoice ids are random).
+    /// new id (job ids carry a timestamp; an invoice keeps its id).
     private var mayGenerateRecurringRecords: Bool {
         derivedStatePublishBinding != nil
     }
@@ -4754,8 +4782,6 @@ final class AppStore: ObservableObject {
         refreshRecurringJobs()
         refreshRecurringInvoices()
     }
-
-    private static let recurringInvoiceIDGenerator = LocalIDGenerator()
 
     /// Stored maintenance-plan rules, newest last.
     var recurringInvoiceRules: [Canonical.RecurringInvoice] {
@@ -4903,7 +4929,10 @@ final class AppStore: ObservableObject {
             contactsByName: contactsByName,
             existingNumbers: (snapshot.payload.invoices ?? []).map { Optional($0.number) },
             today: resolvedToday,
-            makeInvoiceID: { Self.recurringInvoiceIDGenerator.generatedInvoiceID() },
+            makeInvoiceID: { [ownerID = authenticatedUserSubject ?? ""] ruleID, occurrence, date in
+                NativeRecurringInvoices.invoiceID(
+                    ownerID: ownerID, ruleID: ruleID, occurrence: occurrence, date: date)
+            },
             resolveNumber: { InvoiceNumberRules.nextNumber(existingNumbers: $0, options: numbering) },
             autoSendMasterEnabled: settings.autoSendRecurringInvoicesEnabled,
             stampedAt: formatter.string(from: Date()),
@@ -4926,7 +4955,7 @@ final class AppStore: ObservableObject {
             try repository.save(updated)
             try apply(updated)
             for invoice in generation.newInvoices {
-                enqueueUpsert(table: "invoices", recordId: invoice.id, record: invoice)
+                enqueueUpsert(table: "invoices", recordId: invoice.id, record: invoice, insertOnly: true)
             }
             for rule in generation.updatedRules {
                 enqueueUpsert(table: "recurringInvoices", recordId: rule.id, record: rule)
@@ -7257,6 +7286,7 @@ final class AppStore: ObservableObject {
         try rejectedChangeStore.removeAll()
         try syncBackfill.removeAll()
         try syncCursorStore.removeAll()
+        if !setAsideRecords.isEmpty { setAsideRecords = [:] }
         try customerDuplicateDismissalStore.removeAll()
         try reviewRequestStore.removeAll()
         try reminderPromptStore.removeAll()
@@ -7715,6 +7745,9 @@ final class AppStore: ObservableObject {
                 // cursor, so booking intake guards with these watermarks
                 // until a delta pull has moved past them.
                 self.initialSyncWatermarks = (boundaryGeneration, subject, pulled.watermarks)
+                // Before the backfill and the first push below: neither may
+                // write over a record this pull could not read.
+                self.recordSetAside(pulled.setAside)
                 NativePerformanceMetrics.shared.end(initialSync, count: self.performanceRecordCount())
                 self.markScheduleBookingRecoveryPullCommitted(
                     subject: subject, generation: boundaryGeneration, period: markPeriod
@@ -8927,14 +8960,16 @@ final class AppStore: ObservableObject {
     private func enqueueUpsert<Record: Encodable>(
         table: String,
         recordId: String,
-        record: Record
+        record: Record,
+        insertOnly: Bool? = nil
     ) {
         do {
             try mutationQueue.enqueue(
                 table: table,
                 op: .upsert,
                 recordId: recordId,
-                payload: try Self.mutationPayload(record)
+                payload: try Self.mutationPayload(record),
+                insertOnly: insertOnly
             )
             scheduleSyncAfterLocalChange()
         } catch {
@@ -9333,10 +9368,13 @@ final class AppStore: ObservableObject {
               let publishableKey = BuildEnvironment.supabasePublishableKey
         else { return nil }
         let coordinator = NativeSyncCoordinator(
-            push: NativeSupabaseMutationPushService(
-                supabaseURL: supabaseURL,
-                publishableKey: publishableKey,
-                allowsWrites: BuildEnvironment.allowsSupabaseDataWrites
+            push: NativeSetAsideGuardedPush(
+                base: NativeSupabaseMutationPushService(
+                    supabaseURL: supabaseURL,
+                    publishableKey: publishableKey,
+                    allowsWrites: BuildEnvironment.allowsSupabaseDataWrites
+                ),
+                setAsideKeys: { [weak self] in self?.setAsideKeys ?? [] }
             ),
             queue: mutationQueue,
             reachability: syncReachability,
@@ -9403,6 +9441,11 @@ final class AppStore: ObservableObject {
         let boundaryGeneration = accountBoundaryGeneration
         let markPeriod = pullMarkPeriod
         let cursor = syncCursorStore.load()
+        // Once per launch, read a table with set-aside records in full.
+        var pullCursor = cursor
+        if !setAsideRecordsRechecked {
+            for table in (cursor.setAside ?? [:]).keys { pullCursor.tables[table] = nil }
+        }
         let localSnapshot = snapshot
         // The snapshot the pulled candidate was merged into (11.12 Finding D):
         // the commit below rebases the delta from this base onto the live one.
@@ -9425,7 +9468,7 @@ final class AppStore: ObservableObject {
                 sessionBytes: credentials.sessionBytes,
                 expectedUserSubject: subject,
                 localSnapshot: localSnapshot,
-                cursor: cursor
+                cursor: pullCursor
             )
         } catch NativeInitialSyncError.rejectedSession {
             guard await refreshSyncSession(),
@@ -9440,7 +9483,7 @@ final class AppStore: ObservableObject {
                     sessionBytes: fresh.sessionBytes,
                     expectedUserSubject: subject,
                     localSnapshot: pullBase,
-                    cursor: cursor
+                    cursor: pullCursor
                 )
             } catch {
                 return .failed(Self.pullDiagnosticCode(for: error))
@@ -9507,8 +9550,16 @@ final class AppStore: ObservableObject {
         if !graft.grafted.isEmpty { rebased.payload.jobs = graft.jobs }
         do { try commitSnapshot(rebased) }
         catch { return .failed("pull/local-commit") }
+        // A table whose fetch failed keeps the watermark it had.
+        for table in outcome.failedTables where committedCursor.tables[table] == nil {
+            committedCursor.tables[table] = cursor.tables[table]
+        }
         do { try syncCursorStore.save(committedCursor) }
         catch { return .failed("pull/cursor-commit") }
+        if (cursor.setAside ?? [:]).keys.allSatisfy({ !outcome.failedTables.contains($0) }) {
+            setAsideRecordsRechecked = true
+        }
+        publishSetAside(committedCursor.setAside ?? [:])
         requeueGraftedJobs(graft.grafted)
         // Phase 12 (12.00b.2-I fix round 1, review I1): pending booking and
         // portal mirrors may merge once a pull has brought the settings and
@@ -10203,6 +10254,49 @@ final class AppStore: ObservableObject {
         )
         reportRejectedChanges(settlement.rejected, dropped: dropped)
         refreshRejectedChanges()
+        // A generated invoice waits for its insert before its delivery.
+        for item in settlement.cleared where item.insertOnly == true && item.table == "invoices" {
+            scheduleNativeInvoiceDelivery(invoiceID: item.recordId)
+        }
+        if settlement.cleared.contains(where: { ["recurringJobs", "recurringInvoices"].contains($0.table) }) {
+            requestRecurringRun()
+        }
+    }
+
+    // MARK: Recurring plans on the server
+
+    /// A changed plan reached the cloud: have the server bring its visits and
+    /// invoices up to date now, then fetch them. Nothing depends on it; the
+    /// server also does this every 15 minutes, so a failure is not shown.
+    private func requestRecurringRun() {
+        recurringRunRequested = true
+        guard recurringRunTask == nil else { return }
+        recurringRunTask = Task { [weak self] in
+            while let self, self.recurringRunRequested {
+                self.recurringRunRequested = false
+                await self.runRecurringOnServer()
+            }
+            self?.recurringRunTask = nil
+        }
+    }
+
+    private func runRecurringOnServer() async {
+        let owner = authenticatedUserSubject
+        let boundary = accountBoundaryGeneration
+        // The pass that sent the plan is still running; its pull would miss this.
+        _ = await syncCoordinatorIfConfigured()?.waitUntilIdle()
+        guard let owner, owner == authenticatedUserSubject, boundary == accountBoundaryGeneration,
+              let service = configuredRecurringRunService(), let credentials = currentSyncCredentials(),
+              (try? await service.run(sessionBytes: credentials.sessionBytes, timeZone: TimeZone.current.identifier)) == true,
+              owner == authenticatedUserSubject, boundary == accountBoundaryGeneration
+        else { return }
+        await syncNowAndWait(trigger: .localChange)
+    }
+
+    private func configuredRecurringRunService() -> (any NativeRecurringRunning)? {
+        if let injectedRecurringRunService { return injectedRecurringRunService }
+        guard let endpoint = try? BuildEnvironment.endpoint("api/recurring/run", sendsUserData: true) else { return nil }
+        return NativeRecurringRunService(endpoint: endpoint)
     }
 
     /// Phase 12 (12.00b.2-L, P12-017): a guarded change the server did not
@@ -10220,6 +10314,13 @@ final class AppStore: ObservableObject {
         var cursor = syncCursorStore.load()
         var lowered = false
         for item in superseded {
+            if item.insertOnly == true {
+                // The row was already there, written at a time this device
+                // does not know: fetch the whole table again.
+                cursor.tables[item.table] = nil
+                lowered = true
+                continue
+            }
             guard let since = item.ifUnchangedSince, let current = cursor.tables[item.table] else { continue }
             guard let sinceDate = Canonical.NativeSyncCursor.parse(since) else {
                 // Unreadable: fetch the whole table again.
@@ -10232,6 +10333,40 @@ final class AppStore: ObservableObject {
             lowered = true
         }
         if lowered { try syncCursorStore.save(cursor) }
+    }
+
+    // MARK: Cloud records this app could not read
+
+    /// The set-aside records' keys (`table/recordId`, the queue's key).
+    var setAsideKeys: Set<String> {
+        Set(setAsideRecords.flatMap { table, ids in ids.map { "\(table)/\($0)" } })
+    }
+
+    /// The initial sync's list. That sync saves no delta cursor, so the list
+    /// is written into the saved one: a relaunch before the first delta pull
+    /// must still know which records not to write over.
+    private func recordSetAside(_ records: [String: [String]]) {
+        var cursor = syncCursorStore.load()
+        let next = records.isEmpty ? nil : records
+        if cursor.setAside != next {
+            cursor.setAside = next
+            do { try syncCursorStore.save(cursor) }
+            catch { recordLocalSyncFailure("pull/cursor-commit") }
+        }
+        publishSetAside(records)
+    }
+
+    /// Publishes the list for the notice and reports it once per change:
+    /// counts and a table name, never a record id or value.
+    private func publishSetAside(_ records: [String: [String]]) {
+        guard records != setAsideRecords else { return }
+        setAsideRecords = records
+        guard let table = records.keys.sorted().first else { return }
+        reportError(
+            ["code": "set-aside/\(table)", "message": "Cloud records could not be read and were set aside"],
+            context: ["context": "pullSetAside", "collection": table,
+                      "count": records.values.reduce(0) { $0 + $1.count }]
+        )
     }
 
     /// One bounded report per settle with a refusal, through the Phase 11
@@ -10320,7 +10455,8 @@ final class AppStore: ObservableObject {
                 op: entry.item.op,
                 recordId: entry.item.recordId,
                 payload: entry.item.payload,
-                ifUnchangedSince: entry.item.ifUnchangedSince
+                ifUnchangedSince: entry.item.ifUnchangedSince,
+                insertOnly: entry.item.insertOnly
             )
         } catch {
             Self.stageLogger.error("TradeReadyMutationQueue stage=enqueue-retry table=\(entry.item.table, privacy: .public)")
@@ -10710,7 +10846,8 @@ final class AppStore: ObservableObject {
             try syncBackfill.backfillIfNeeded(
                 subject: subject,
                 snapshot: snapshot,
-                queue: mutationQueue
+                queue: mutationQueue,
+                skipping: setAsideKeys
             )
         } catch {
             print("TradeReadyMutationQueue stage=backfill")

@@ -288,11 +288,12 @@ function expenseCategoryLabel(id) {
 }
 
 // Accountant-package rule (NativeAccountingPackage.recoverIssueDate): an
-// `inv<epoch ms>` or bare `<epoch ms>` id yields its UTC date in 2000–2100;
+// `inv<epoch ms>` (with a `_<hash>` suffix on maintenance-plan invoices) or
+// bare `<epoch ms>` id yields its UTC date in 2000–2100;
 // anything else has no recoverable issue date.
 function recoverIssueDate(id) {
   const s = typeof id === 'string' ? id : '';
-  const raw = s.startsWith('inv') ? s.slice(3) : s;
+  const raw = s.startsWith('inv') ? s.slice(3).split('_')[0] : s;
   if (raw.length === 0 || !/^[0-9]+$/.test(raw)) return null;
   const d = new Date(Number(raw));
   if (!Number.isFinite(d.getTime())) return null;

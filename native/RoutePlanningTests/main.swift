@@ -504,6 +504,42 @@ runAsync {
         preview?.legs.isEmpty == true && preview?.failures.isEmpty == true,
         "single stop with no origin has no legs and no failures"
     )
+    asyncExpect(asyncBox, preview?.waypoints.map(\.stopID) == ["solo"], "a single stop still gets a pin")
+}
+
+// What the map draws: a pin for every address found, and one line per leg
+// (the road when directions give one, else a straight line).
+runAsync {
+    let geocoder = StubGeocoder { address in
+        if address == "Bad Stop" { throw StubRouteError.boom }
+        return coord(Double(address.count))
+    }
+    let bend = NativeRouteCoordinate(coord(40))
+    let directions = StubDirections { from, to in
+        guard from.latitude == 2 else { return leg }
+        return NativeRouteLegEstimate(
+            distanceMeters: 1,
+            travelSeconds: 1,
+            path: [NativeRouteCoordinate(from), bend, NativeRouteCoordinate(to)]
+        )
+    }
+    let runner = NativeRoutePreviewRunner(geocoder: geocoder, directions: directions)
+    let stops = NativeRoutePlanning.dailyStops(
+        jobs: [
+            job("a", start: "08:00", address: "abcde"),
+            job("b", start: "09:00", address: "Bad Stop"),
+            job("c", start: "10:00", address: "abcdefg"),
+        ],
+        dateString: "2026-09-20"
+    )
+    let preview = await runner.preview(stops: stops, originAddress: "HQ", ownerID: "o", dateString: "d")
+    let hq = NativeRouteCoordinate(coord(2)), a = NativeRouteCoordinate(coord(5)), c = NativeRouteCoordinate(coord(7))
+    asyncExpect(
+        asyncBox,
+        preview?.waypoints == [.init(stopID: nil, coordinate: hq), .init(stopID: "a", coordinate: a), .init(stopID: "c", coordinate: c)],
+        "every address found has a pin, and the one not found has none"
+    )
+    asyncExpect(asyncBox, preview?.legs.map(\.path) == [[hq, bend, a], [a, c]], "legs carry the line to draw")
 }
 
 // MARK: - Report

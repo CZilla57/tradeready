@@ -176,4 +176,36 @@ if ! grep -F -q 'set -- "$@" TRADEREADY_SENTRY_DSN="$TRADEREADY_SENTRY_DSN"' "$U
   exit 1
 fi
 
+# 6. PostHog key and host pass-through, checked the same way.
+reset_log
+env TRADEREADY_POSTHOG_API_KEY=phc_fixturekey \
+  sh -c 'PATH="'"$SHIM_DIR"':$PATH" "'"$UPLOAD"'" --version 2.0.0 --build 42' \
+  >"$OUTPUT_PATH" 2>&1
+if ! grep -F -q 'TRADEREADY_POSTHOG_API_KEY="$TRADEREADY_POSTHOG_API_KEY" (variable is set' "$OUTPUT_PATH"; then
+  echo "Expected the dry run to note that TRADEREADY_POSTHOG_API_KEY is set" >&2
+  exit 1
+fi
+if grep -F -q "phc_fixturekey" "$OUTPUT_PATH"; then
+  echo "The dry run must never echo the PostHog key" >&2
+  exit 1
+fi
+assert_no_invocation "dry run with PostHog key"
+
+reset_log
+env -u TRADEREADY_POSTHOG_API_KEY \
+  sh -c 'PATH="'"$SHIM_DIR"':$PATH" "'"$UPLOAD"'" --version 2.0.0 --build 42' \
+  >"$OUTPUT_PATH" 2>&1
+if ! grep -F -q "TRADEREADY_POSTHOG_API_KEY is NOT set" "$OUTPUT_PATH"; then
+  echo "Expected the dry run to warn that analytics would be off" >&2
+  exit 1
+fi
+assert_no_invocation "dry run without PostHog key"
+
+for setting in TRADEREADY_POSTHOG_API_KEY TRADEREADY_POSTHOG_HOST; do
+  if ! grep -F -q "set -- \"\$@\" $setting=\"\$$setting\"" "$UPLOAD"; then
+    echo "Expected the --execute archive command to forward $setting" >&2
+    exit 1
+  fi
+done
+
 echo "Phase 12 TestFlight upload helper tests passed."

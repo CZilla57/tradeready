@@ -192,6 +192,20 @@ struct MutationQueueTests {
         expect(legacy.count == 1 && legacy.first?.ifUnchangedSince == nil,
                "a queue file written before the guard reads as whole-record writes")
 
+        // A record every device generates under the same id is only inserted,
+        // until the owner changes it.
+        let q8 = makeQueue("insert-only")
+        try q8.enqueue(table: "invoices", op: .upsert, recordId: "i1", payload: job("i1", title: "generated"), insertOnly: true)
+        expect(q8.load().first?.insertOnly == true, "an insert-only change keeps its mark in the queue file")
+        try q8.enqueue(table: "invoices", op: .upsert, recordId: "i1", payload: job("i1", title: "owner edit"))
+        expect(q8.load().first?.insertOnly == nil && q8.load().count == 1, "the owner's edit is an ordinary write")
+        try q8.enqueue(table: "invoices", op: .upsert, recordId: "i1", payload: job("i1", title: "generated"), insertOnly: true)
+        expect(q8.load().first?.payload == job("i1", title: "owner edit"), "generating again never replaces the owner's edit")
+        try q8.enqueue(table: "invoices", op: .delete, recordId: "i1", payload: nil)
+        try q8.enqueue(table: "invoices", op: .upsert, recordId: "i1", payload: job("i1", title: "generated"), insertOnly: true)
+        expect(q8.load().map(\.op) == [.delete], "…or the owner's delete")
+        expect(legacy.first?.insertOnly == nil, "a queue file written before the mark reads as ordinary writes")
+
         // removeAll clears the queue and its backup.
         try q5.removeAll()
         expect(!fileManager.fileExists(atPath: q5.fileURL.path)

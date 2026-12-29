@@ -53,22 +53,26 @@ public extension Canonical {
         /// Enqueues the whole local snapshot for `subject` the first time it is
         /// seen, then stamps the flag. Returns the number of items enqueued, or
         /// `0` when the subject was already backfilled (the flag short-circuits
-        /// before any queue read or write).
+        /// before any queue read or write). `skipping` holds record keys
+        /// (`table/recordId`) that are never enqueued: cloud records this app
+        /// could not read, whose copy here is older.
         @discardableResult
         func backfillIfNeeded(
             subject: String,
             snapshot: Canonical.Snapshot,
-            queue: Canonical.NativeMutationQueue
+            queue: Canonical.NativeMutationQueue,
+            skipping: Set<String> = []
         ) throws -> Int {
             guard !isCompleted(subject: subject) else { return 0 }
-            let enqueued = try enqueueLocalRecords(from: snapshot.payload, into: queue)
+            let enqueued = try enqueueLocalRecords(from: snapshot.payload, into: queue, skipping: skipping)
             try markCompleted(subject: subject)
             return enqueued
         }
 
         private func enqueueLocalRecords(
             from payload: Canonical.SnapshotPayload,
-            into queue: Canonical.NativeMutationQueue
+            into queue: Canonical.NativeMutationQueue,
+            skipping: Set<String>
         ) throws -> Int {
             var count = 0
 
@@ -80,7 +84,8 @@ public extension Canonical {
                     // wire; skip it exactly as the RN backfill's `if (record.id)`
                     // guard does, rather than enqueue an unsendable row.
                     guard case let .object(fields) = value,
-                          case let .string(id)? = fields["id"], !id.isEmpty
+                          case let .string(id)? = fields["id"], !id.isEmpty,
+                          !skipping.contains("\(table)/\(id)")
                     else { continue }
                     try queue.enqueue(table: table, op: .upsert, recordId: id, payload: value)
                     count += 1

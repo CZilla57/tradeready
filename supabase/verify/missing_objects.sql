@@ -1,6 +1,8 @@
 -- READ ONLY. Lists database objects the repo's migrations create that are missing live.
 -- Run in the Supabase SQL editor. No rows back = nothing missing.
 -- Covers 20260705 to 20261003. For 20261228, run booking_reschedule_slot.sql.
+-- For 20261229 (columns and indexes), run autopay_occurrence_email_retry.sql.
+-- For 20261230 (a function), run recurring_records.sql.
 with expected(migration, kind, name) as (values
   ('20260705_stripe_accounts.sql','table','stripe_accounts'),
   ('20260705_subscriptions.sql','table','subscriptions'),

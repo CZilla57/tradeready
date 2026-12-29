@@ -160,6 +160,25 @@ describe("portalRequestCore", () => {
     expect(row.sourceCustomerId).toBe("c1");
   });
 
+  test("the owner's alert says what was asked for", async () => {
+    const subjects = {};
+    for (const kind of ["reschedule", "cancel", "followup"]) {
+      mockBackend();
+      const backend = global.fetch;
+      global.fetch = jest.fn(async (url, init) => {
+        if (String(url).includes("/auth/v1/admin/users/")) return jsonRes({ email: "owner@x.com" });
+        if (String(url) === "https://api.resend.com/emails") { subjects[kind] = JSON.parse(init.body).subject; return jsonRes({ id: "e" }); }
+        return backend(url, init);
+      });
+      await portalRequestCore({ ...ENV, RESEND_API_KEY: "re" }, { body: body({ kind, jobRef: "j1", note: "please" }), ip: "1.1.1.1", nowMs: NOW_MS });
+    }
+    expect(subjects).toEqual({
+      reschedule: "Reschedule requested: Dana Fox",
+      cancel: "Cancellation requested: Dana Fox",
+      followup: "New work request from Dana Fox",
+    });
+  });
+
   test("cancel with a jobRef that is not this customer's scheduled job → same 404", async () => {
     mockBackend({ jobRows: [{ id: "j2", data: { title: "No sched", customerId: "c1" } }] });
     const out = await portalRequestCore(ENV, { body: body({ kind: "cancel", jobRef: "j2", note: "" }), ip: "1.1.1.1", nowMs: NOW_MS });

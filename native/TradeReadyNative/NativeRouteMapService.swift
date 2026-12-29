@@ -1,6 +1,21 @@
 import Foundation
 import MapKit
 
+/// A map point. MapKit's own type is not `Equatable`, and preview state is.
+public struct NativeRouteCoordinate: Equatable, Sendable {
+    public var latitude: Double
+    public var longitude: Double
+
+    public init(_ coordinate: CLLocationCoordinate2D) {
+        latitude = coordinate.latitude
+        longitude = coordinate.longitude
+    }
+
+    public var clCoordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+}
+
 /// Driving-leg estimate between two resolved waypoints. Distances and times
 /// come from MapKit and are **preview estimates**, never navigation truth:
 /// the 8.12 route UI must label them as estimates. Actual navigation happens
@@ -8,10 +23,13 @@ import MapKit
 public struct NativeRouteLegEstimate: Equatable, Sendable {
     public var distanceMeters: Double
     public var travelSeconds: Double
+    /// The road the estimate follows; empty when the source gives none.
+    public var path: [NativeRouteCoordinate]
 
-    public init(distanceMeters: Double, travelSeconds: Double) {
+    public init(distanceMeters: Double, travelSeconds: Double, path: [NativeRouteCoordinate] = []) {
         self.distanceMeters = distanceMeters
         self.travelSeconds = travelSeconds
+        self.path = path
     }
 }
 
@@ -44,6 +62,8 @@ public struct NativeRoutePreviewLeg: Equatable, Sendable {
     public var toStopID: String
     public var distanceMeters: Double
     public var travelSeconds: Double
+    /// What to draw: the road, or a straight line when there is no road path.
+    public var path: [NativeRouteCoordinate]
     /// Always true: preview legs are estimates, not navigation.
     public var isPreviewEstimate: Bool
 
@@ -52,13 +72,27 @@ public struct NativeRoutePreviewLeg: Equatable, Sendable {
         toStopID: String,
         distanceMeters: Double,
         travelSeconds: Double,
+        path: [NativeRouteCoordinate] = [],
         isPreviewEstimate: Bool = true
     ) {
         self.fromStopID = fromStopID
         self.toStopID = toStopID
         self.distanceMeters = distanceMeters
         self.travelSeconds = travelSeconds
+        self.path = path
         self.isPreviewEstimate = isPreviewEstimate
+    }
+}
+
+/// An address the preview found, to pin on the map. `stopID == nil` is the
+/// origin (business) address.
+public struct NativeRoutePreviewWaypoint: Equatable, Sendable {
+    public var stopID: String?
+    public var coordinate: NativeRouteCoordinate
+
+    public init(stopID: String?, coordinate: NativeRouteCoordinate) {
+        self.stopID = stopID
+        self.coordinate = coordinate
     }
 }
 
@@ -84,6 +118,7 @@ public struct NativeRouteMapPreview: Equatable, Sendable {
     public var orderedStopIDs: [String]
     public var ownerID: String
     public var dateString: String
+    public var waypoints: [NativeRoutePreviewWaypoint]
     public var legs: [NativeRoutePreviewLeg]
     public var failures: [NativeRoutePreviewFailure]
 
@@ -91,12 +126,14 @@ public struct NativeRouteMapPreview: Equatable, Sendable {
         orderedStopIDs: [String],
         ownerID: String,
         dateString: String,
+        waypoints: [NativeRoutePreviewWaypoint] = [],
         legs: [NativeRoutePreviewLeg],
         failures: [NativeRoutePreviewFailure]
     ) {
         self.orderedStopIDs = orderedStopIDs
         self.ownerID = ownerID
         self.dateString = dateString
+        self.waypoints = waypoints
         self.legs = legs
         self.failures = failures
     }
@@ -169,6 +206,7 @@ public actor NativeRoutePreviewRunner {
             token == generation && !Task.isCancelled
         }
 
+        var waypoints: [NativeRoutePreviewWaypoint] = []
         var legs: [NativeRoutePreviewLeg] = []
         var failures: [NativeRoutePreviewFailure] = []
 
@@ -180,7 +218,9 @@ public actor NativeRoutePreviewRunner {
         if let originText {
             guard isCurrent() else { return nil }
             do {
-                previousCoordinate = try await geocoder.coordinate(for: originText)
+                let origin = try await geocoder.coordinate(for: originText)
+                previousCoordinate = origin
+                waypoints.append(NativeRoutePreviewWaypoint(stopID: nil, coordinate: NativeRouteCoordinate(origin)))
             } catch {
                 guard isCurrent() else { return nil }
                 return NativeRouteMapPreview(
@@ -206,6 +246,7 @@ public actor NativeRoutePreviewRunner {
                 continue
             }
             guard isCurrent() else { return nil }
+            waypoints.append(NativeRoutePreviewWaypoint(stopID: stop.id, coordinate: NativeRouteCoordinate(coordinate)))
             if let from = previousCoordinate {
                 do {
                     let estimate = try await directions.estimate(from: from, to: coordinate)
@@ -215,7 +256,10 @@ public actor NativeRoutePreviewRunner {
                             fromStopID: previousStopID,
                             toStopID: stop.id,
                             distanceMeters: estimate.distanceMeters,
-                            travelSeconds: estimate.travelSeconds
+                            travelSeconds: estimate.travelSeconds,
+                            path: estimate.path.count > 1
+                                ? estimate.path
+                                : [NativeRouteCoordinate(from), NativeRouteCoordinate(coordinate)]
                         )
                     )
                 } catch {
@@ -232,6 +276,7 @@ public actor NativeRoutePreviewRunner {
             orderedStopIDs: orderedIDs,
             ownerID: ownerID,
             dateString: dateString,
+            waypoints: waypoints,
             legs: legs,
             failures: failures
         )
@@ -284,7 +329,16 @@ public struct NativeMapKitRouteDirections: NativeRouteDirectionsEstimating {
         }
         return NativeRouteLegEstimate(
             distanceMeters: route.distance,
-            travelSeconds: route.expectedTravelTime
+            travelSeconds: route.expectedTravelTime,
+            path: route.polyline.routeCoordinates
         )
+    }
+}
+
+private extension MKPolyline {
+    var routeCoordinates: [NativeRouteCoordinate] {
+        var points = [CLLocationCoordinate2D](repeating: kCLLocationCoordinate2DInvalid, count: pointCount)
+        getCoordinates(&points, range: NSRange(location: 0, length: pointCount))
+        return points.map(NativeRouteCoordinate.init)
     }
 }

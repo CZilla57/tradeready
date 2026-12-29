@@ -25,7 +25,7 @@ const {
   countTodayRequests,
   fetchSettingsData,
 } = require('./portalRequestStore.js');
-const { notifyOwner } = require('../booking/notifyOwner.js');
+const { notifyOwner, notifyOwnerUpdate } = require('../booking/notifyOwner.js');
 
 const KINDS = new Set(['followup', 'reschedule', 'cancel']);
 const REQUEST_KEY_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -106,7 +106,11 @@ async function portalRequestCore(env, { body, ip, nowMs }) {
   // Owner push/email — fire-and-forget, never fails the submission.
   try {
     const settingsData = await fetchSettingsData(env, row.user_id);
-    await notifyOwner(env, { userId: row.user_id, settingsData, request });
+    if (kind === 'followup') {
+      await notifyOwner(env, { userId: row.user_id, settingsData, request });
+    } else {
+      await notifyOwnerUpdate(env, { userId: row.user_id, settingsData, request, event: `portal_${kind}` });
+    }
   } catch (err) {
     console.error('[estimate/portal-request] notify failed:', err.message);
   }

@@ -139,6 +139,7 @@ $ROOT_DIR/native/TradeReadyNative/NativeInsightMuteStore.swift
 $ROOT_DIR/native/TradeReadyNative/NativeInvoiceDelivery.swift
 $ROOT_DIR/native/TradeReadyNative/Domain/NativeAutopay.swift
 $ROOT_DIR/native/TradeReadyNative/NativeAutopayService.swift
+$ROOT_DIR/native/TradeReadyNative/NativeRecurringRunService.swift
 $ROOT_DIR/native/TradeReadyNative/NativeInvoicePDF.swift
 $ROOT_DIR/native/TradeReadyNative/NativeEstimateDelivery.swift
 $ROOT_DIR/native/TradeReadyNative/NativeEstimateFollowUp.swift

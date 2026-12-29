@@ -173,12 +173,12 @@ final class PoorNetworkLink: NativeInitialSyncHTTPDataLoading, NativeMutationPus
     }
 
     /// The server, plus the one PostgREST rule the shared fake does not model:
-    /// a plain insert (no `Prefer: resolution=merge-duplicates`) of an id that
+    /// a plain insert (no `Prefer: resolution=…`) of an id that
     /// already exists is a primary-key conflict (409), not an upsert. That is
     /// what makes a replayed write idempotent or not.
     private func serve(_ request: URLRequest) async throws -> (Data, URLResponse) {
         if request.httpMethod == "POST",
-           !(request.value(forHTTPHeaderField: "Prefer") ?? "").contains("resolution=merge-duplicates"),
+           !(request.value(forHTTPHeaderField: "Prefer") ?? "").contains("resolution="),
            let body = request.httpBody,
            case let .object(fields)? = try? JSONDecoder().decode(Canonical.JSONValue.self, from: body),
            case let .string(id)? = fields["id"],
@@ -296,9 +296,12 @@ struct Harness {
         // step), minus BuildEnvironment: the link stands in for the push
         // loader and reachability, and a test clock and backoff drive retries.
         coordinator = NativeSyncCoordinator(
-            push: NativeSupabaseMutationPushService(
-                supabaseURL: Self.supabaseURL, publishableKey: "publishable-key",
-                allowsWrites: true, loader: link
+            push: NativeSetAsideGuardedPush(
+                base: NativeSupabaseMutationPushService(
+                    supabaseURL: Self.supabaseURL, publishableKey: "publishable-key",
+                    allowsWrites: true, loader: link
+                ),
+                setAsideKeys: { store.setAsideKeys }
             ),
             queue: queue,
             reachability: link,
@@ -386,6 +389,8 @@ struct PoorNetworkTests {
         try await directPullKeepsEditPushedDuringIt()
         rebaseRules()
         try await recurringGenerationWaitsForInitialSync()
+        try await twoOfflineDevicesMakeOnePlanInvoice()
+        try await serverMadeVisitsReachTheApp()
         try await returningUserLaunchGeneratesBothJobsAndInvoices()
         try await widgetReplayReachesTheServer()
         try await widgetReplayMarkersStayLocal()
@@ -394,6 +399,7 @@ struct PoorNetworkTests {
         try await keptRecordsDoNotPinTheCursor()
         try await retryRefusedChange()
         try await discardRefusedChange()
+        try await unreadableCloudRecordIsSetAside()
 
         NativePerformanceMetrics.shared.replaceSink(nil)
         if failures == 0 {
@@ -1510,6 +1516,145 @@ struct PoorNetworkTests {
         }
     }
 
+    /// Two devices generate the same period's plan invoice while neither can
+    /// see the other. Sync must end with one invoice, and the later device
+    /// must not undo what happened to it meanwhile.
+    @MainActor
+    static func twoOfflineDevicesMakeOnePlanInvoice() async throws {
+        let first = Harness(tag: "plan-first-device")
+        let late = Harness(tag: "plan-late-device", server: first.server)
+        defer { first.cleanup(); late.cleanup() }
+        let today = NativeRecurringJobs.todayString()
+        func plan(_ id: String) -> Canonical.RecurringInvoice {
+            Canonical.RecurringInvoice(
+                id: id, customerId: "c1", customerName: "Delta Roofing",
+                description: "Maintenance", amount: 150, dueDays: 30,
+                cadence: "monthly", endCondition: "never", endCount: nil, endDate: nil,
+                occurrenceCount: 0, lastGeneratedDate: nil, nextDueDate: today,
+                isActive: true, createdAt: today, autoSendEnabled: false, autopayEnabled: nil)
+        }
+        for device in [first, late] {
+            expect(device.store.createRecurringInvoice(plan("paid")) && device.store.createRecurringInvoice(plan("deleted"))
+                   && device.store.runRecurringInvoiceGeneration(today: today), "two devices: each generates")
+        }
+        func invoice(_ device: Harness, _ planID: String) -> Canonical.Invoice? {
+            device.committed()?.payload.invoices?.first { $0.recurringInvoiceId == planID }
+        }
+        guard let paidID = invoice(first, "paid")?.id, let deletedID = invoice(first, "deleted")?.id else {
+            expect(false, "two devices: the invoices exist"); return
+        }
+        expectEqual(invoice(late, "paid")?.id, paidID, "two devices: the same period has the same invoice id")
+
+        // The first device syncs, takes a payment on one invoice, deletes the other.
+        _ = await first.coordinator.sync(trigger: .manual)
+        _ = first.store.recordPayment(invoiceID: paidID, payment: Payment(id: "p1", amount: 150, method: "Cash"))
+        expect(first.store.deleteInvoice(id: deletedID), "two devices: the owner deletes the other invoice")
+        _ = await first.coordinator.sync(trigger: .manual)
+        expect(first.queue.load().isEmpty, "two devices: the first device's changes reach the server")
+
+        _ = await late.coordinator.sync(trigger: .manual)
+        expect(late.queue.load().isEmpty, "two devices: the late device's queue drains")
+        let rows = late.server.liveRows(table: "invoices", userID: Harness.subject)
+        expectEqual(rows.map(\.id), [paidID], "two devices: one invoice on the server, and the deleted one stays deleted")
+        expectEqual(
+            rows.first.flatMap { try? JSONDecoder().decode(Canonical.Invoice.self, from: JSONEncoder().encode($0.data)) }?.paid,
+            true, "two devices: the late device does not undo the payment")
+        expectEqual(late.committed()?.payload.invoices?.map(\.id), [paidID], "two devices: the late device has the same list")
+        expectEqual(invoice(late, "paid")?.paid, true, "two devices: …and the payment")
+        // The plan still produces only new periods on either device.
+        expect(!late.store.runRecurringInvoiceGeneration(today: today), "two devices: nothing more is due")
+    }
+
+    /// The server makes visits 60 days ahead and takes them away again
+    /// (backend-workers/lib/recurring). The app must show what the server
+    /// made, never make a second one, and never undo an owner's change.
+    @MainActor
+    static func serverMadeVisitsReachTheApp() async throws {
+        let h = Harness(tag: "server-visits")
+        let offline = Harness(tag: "server-visits-offline", server: h.server)
+        defer { h.cleanup(); offline.cleanup() }
+        func day(_ offset: Int) -> String {
+            NativeRecurringJobs.todayString(from: Calendar.current.date(byAdding: .day, value: offset, to: Date())!)
+        }
+        let customer = Customer(name: "Pool Owner", email: "pool@example.test")
+        let seed = Job(customerId: customer.id, customerName: customer.name, title: "Pool service", laborRate: 80)
+        for device in [h, offline] { expect(device.store.upsert(customer) && device.store.upsert(seed), "server visits: seed records") }
+        guard var rule = h.store.recurringJobDraft(from: seed.id, cadence: .weekly) else { expect(false, "server visits: rule"); return }
+        rule.nextDueDate = day(0)
+        for device in [h, offline] { expect(device.store.createRecurringJob(rule), "server visits: the rule saves") }
+
+        // Offline, a phone makes today's visit. Meanwhile the server made it,
+        // and the owner changed it on the other phone.
+        expect(offline.store.runRecurringJobGeneration(today: day(0)), "server visits: the offline phone makes the due visit")
+        func visitID(_ n: Int) -> String { NativeRecurringJobs.jobID(ownerID: Harness.subject, ruleID: rule.id, occurrence: n) }
+        expectEqual(offline.store.jobs.filter { $0.id == visitID(2) }.count, 1, "server visits: under the server's id")
+        _ = await h.coordinator.sync(trigger: .manual)
+
+        let cloud = NativeSupabaseMutationPushService(
+            supabaseURL: Harness.supabaseURL, publishableKey: "publishable-key", allowsWrites: true, loader: h.server)
+        func serverWrites(_ items: [Canonical.MutationItem]) async throws {
+            let result = try await cloud.push(sessionBytes: Harness.session, expectedUserSubject: Harness.subject, items: items)
+            expect(result.remaining.isEmpty, "server visits: the server's write lands")
+        }
+        func visit(_ n: Int, _ date: String, notes: String = "") throws -> Canonical.MutationItem {
+            var job = Canonical.Job(generatedFrom: rule, id: visitID(n), occurrence: n, dueDate: date, createdAt: day(0))
+            job.notes = notes
+            job.preservation.unknownFields["planVisit"] = .string("0123456789abcdef")
+            return .init(table: "jobs", op: .upsert, recordId: job.id, payload: try jsonValue(job), ts: "2026-09-24T00:00:00.000Z")
+        }
+        var advanced = rule
+        advanced.occurrenceCount = 2
+        advanced.nextDueDate = day(7)
+        advanced.preservation.unknownFields["visitPlan"] = .object(["through": .string(day(60)), "key": .string("k")])
+        try await serverWrites([
+            try visit(2, day(0), notes: "Bring ladder"), try visit(3, day(7)), try visit(4, day(14)), try visit(5, day(21)),
+            .init(table: "recurringJobs", op: .upsert, recordId: rule.id, payload: try jsonValue(advanced), ts: "2026-09-24T00:00:00.000Z"),
+        ])
+
+        _ = await offline.coordinator.sync(trigger: .manual)
+        _ = await offline.coordinator.sync(trigger: .manual)
+        expect(offline.queue.load().isEmpty, "server visits: the offline phone's queue drains")
+        let onServer = h.server.liveRows(table: "jobs", userID: Harness.subject).filter { $0.id.hasPrefix("jrv_") }
+        expectEqual(onServer.count, 4, "server visits: no second visit on the server")
+        expectEqual(offline.committed()?.payload.jobs?.first { $0.id == visitID(2) }?.notes, "Bring ladder",
+                    "server visits: the offline phone's copy does not undo the owner's change")
+
+        // Both phones sent their older copy of the rule; the server's next run
+        // marks it again.
+        for _ in 0..<2 { _ = await h.coordinator.sync(trigger: .manual) }
+        expect(h.queue.load().isEmpty, "server visits: the first phone's queue drains")
+        try await serverWrites([
+            .init(table: "recurringJobs", op: .upsert, recordId: rule.id, payload: try jsonValue(advanced), ts: "2026-09-24T00:00:00.000Z"),
+        ])
+
+        // The other phone sees them. "View next visit" is the nearest one, not the newest.
+        _ = await h.coordinator.sync(trigger: .manual)
+        expectEqual(h.store.jobs.filter { $0.id.hasPrefix("jrv_") }.count, 4, "server visits: they arrive on the phone")
+        expectEqual(h.store.nextVisit(forRecurringID: rule.id)?.id, visitID(2), "server visits: the next visit is today's")
+        expectEqual(h.store.nextVisit(forRecurringID: rule.id, today: day(8))?.id, visitID(4), "server visits: …and later the next one")
+
+        // Deleting one visit keeps it deleted, even once its day comes.
+        expect(h.store.deleteJob(id: visitID(3)), "server visits: the owner deletes one visit")
+        _ = h.store.runRecurringJobGeneration(today: day(7))
+        expect(!h.store.jobs.contains { $0.id == visitID(3) }, "server visits: the deleted visit is not made again")
+
+        // Pausing, then the server takes the rest away; resuming later skips what passed.
+        expect(h.store.pauseRecurringJob(id: rule.id), "server visits: pause")
+        _ = await h.coordinator.sync(trigger: .manual)
+        try await serverWrites([4, 5].map {
+            .init(table: "jobs", op: .delete, recordId: visitID($0), payload: nil, ts: "2026-09-24T00:00:00.000Z")
+        })
+        _ = await h.coordinator.sync(trigger: .manual)
+        expectEqual(h.store.jobs.filter { $0.id.hasPrefix("jrv_") }.map(\.id), [visitID(2)], "server visits: only today's stays on the phone")
+        expect(h.store.resumeRecurringJob(id: rule.id, today: day(30)), "server visits: resume")
+        expectEqual(h.store.recurringJobRules.first?.nextDueDate, day(35), "server visits: dates that passed are skipped")
+        expect(h.store.recurringJobRules.first?.preservation.unknownFields["visitPlan"] == nil, "server visits: the server works it out again")
+        expect(h.store.deleteRecurringJob(id: rule.id), "server visits: cancel the series")
+        _ = await h.coordinator.sync(trigger: .manual)
+        expectEqual(h.server.storedRow(table: "recurringJobs", id: rule.id, userID: Harness.subject)?.deleted, true,
+                    "server visits: the cancelled series reaches the server")
+    }
+
     /// L237.d (Phase 12.00b.2-E): a returning user's app-open — a device that
     /// already completed its initial sync on a prior launch — must generate
     /// BOTH due job occurrences and due maintenance-plan invoices, mirroring
@@ -1880,6 +2025,80 @@ struct PoorNetworkTests {
         expect(discardedDelete == nil, "S(delete): Discard succeeds")
         expectEqual(committedTitle(h, doomed.id), "Keep on server", "S(delete): the server's record is back on this device")
         expect(h.store.rejectedChanges.isEmpty, "S(delete): the entry is gone")
+    }
+
+    // MARK: T. A cloud record this app cannot read
+
+    /// One incomplete cloud record must not stop the rest from syncing, and
+    /// nothing this device does may replace or delete it.
+    @MainActor
+    static func unreadableCloudRecordIsSetAside() async throws {
+        let h = Harness(tag: "set-aside")
+        defer { h.cleanup() }
+        let (_, job) = await syncedBaseline(h, "T")
+        let key = "jobs/\(job.id)"
+        // The cloud's copy moves on to something this app cannot read, and
+        // another record arrives after it.
+        let unreadable = Canonical.JSONValue.object([
+            "id": .string(job.id), "title": .string("From a newer app"), "materials": .string("not a list"),
+        ])
+        func write(_ data: Canonical.JSONValue, id: String) async throws {
+            var request = URLRequest(url: Harness.supabaseURL.appending(path: "rest/v1/jobs"))
+            request.httpMethod = "POST"
+            request.httpBody = try JSONEncoder().encode(Canonical.JSONValue.object([
+                "id": .string(id), "user_id": .string(Harness.subject), "data": data,
+            ]))
+            _ = try await h.server.data(for: request)
+        }
+        try await write(unreadable, id: job.id)
+        var readable = job
+        readable.id = "j-after"
+        readable.title = "Arrived later"
+        let other = Harness(tag: "set-aside-other", server: h.server)
+        defer { other.cleanup() }
+        expect(other.store.upsert(readable), "T: another device saves a job")
+        _ = await other.coordinator.sync(trigger: .manual)
+        expectEqual(other.store.setAsideRecords, ["jobs": [job.id]], "T: a device that never had the record sets it aside too")
+        expect(other.store.jobs.contains { $0.id == "j-after" }, "T: …and works normally")
+
+        expectEqual(await h.coordinator.sync(trigger: .manual), .completed(pushed: 0, authRefreshed: false), "T: the pass completes")
+        expectEqual(h.coordinator.status().diagnosticCode, nil, "T: with no failure")
+        expectEqual(committedTitle(h, "j-after"), "Arrived later", "T: the other record arrives")
+        expectEqual(h.store.setAsideRecords, ["jobs": [job.id]], "T: the unreadable one is listed for the notice")
+        expectEqual(committedTitle(h, job.id), job.title, "T: the copy already here stays")
+
+        // A relaunch knows the list before its first pull.
+        let relaunched = AppStore(
+            fileURL: h.dir.appendingPathComponent("store.json"), seedIfMissing: false,
+            secureSettingsStore: hostTestSecureSettingsStore())
+        expectEqual(relaunched.setAsideRecords, ["jobs": [job.id]], "T: the list survives a relaunch")
+
+        // Editing or deleting the old copy never reaches the cloud's record.
+        func serverData() -> Canonical.JSONValue? {
+            guard let row = h.server.storedRow(table: "jobs", id: job.id, userID: Harness.subject), !row.deleted else { return nil }
+            return row.data
+        }
+        h.link.resetLog()
+        editTitle(h, job.id, "Edited old copy", "T")
+        _ = await h.coordinator.sync(trigger: .manual)
+        expectEqual(serverData(), unreadable, "T: an edit does not replace the cloud's record")
+        expectEqual(h.rejectedEntries().map(\.key), [key], "T: the edit waits in Cloud Sync for the owner")
+        expect(h.queue.load().isEmpty, "T: …not in the queue")
+        _ = try h.queue.enqueue(table: "jobs", op: .delete, recordId: job.id, payload: nil)
+        _ = await h.coordinator.sync(trigger: .manual)
+        expectEqual(serverData(), unreadable, "T: a delete does not remove it")
+        expect(!h.link.writes.contains { $0.key == key }, "T: nothing was sent for it")
+
+        // Once the cloud's copy is readable it leaves the list; the refused
+        // change still waits for the owner, and Discard takes the cloud's copy.
+        var repaired = try jsonValue(try JSONDecoder().decode(Canonical.Job.self, from: JSONEncoder().encode(
+            h.committed()!.payload.jobs!.first { $0.id == job.id }!)))
+        if case var .object(fields) = repaired { fields["title"] = .string("Repaired"); repaired = .object(fields) }
+        try await write(repaired, id: job.id)
+        _ = await h.coordinator.sync(trigger: .manual)
+        expectEqual(h.store.setAsideRecords, [:], "T: a readable record leaves the list")
+        expectEqual(await h.store.discardRejectedChange(id: key), nil, "T: Discard works again")
+        expectEqual(committedTitle(h, job.id), "Repaired", "T: …and shows the cloud's version")
     }
 
     // MARK: Signposts (11.12 instrumentation on the pull commit path)

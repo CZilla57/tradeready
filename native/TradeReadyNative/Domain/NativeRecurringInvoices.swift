@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Pure recurring-invoice (maintenance plan) generation, mirroring
@@ -50,9 +51,8 @@ enum NativeRecurringInvoices {
     }
 
     /// Generates every occurrence due through `today` ("YYYY-MM-DD").
-    /// `makeInvoiceID` stamps each occurrence (`inv<ms>`, monotonic within
-    /// the run — issue-date extraction depends on the digits-only shape);
-    /// `resolveNumber` numbers against the full working batch.
+    /// `makeInvoiceID` names each occurrence from its rule, number and date
+    /// (``invoiceID(ownerID:ruleID:occurrence:date:)``); `resolveNumber` numbers against the full working batch.
     static func generate(
         rules: [Canonical.RecurringInvoice],
         invoices: [Canonical.Invoice],
@@ -60,7 +60,7 @@ enum NativeRecurringInvoices {
         contactsByName: [String: NativeRecurringInvoiceContact],
         existingNumbers: [String?],
         today: String,
-        makeInvoiceID: () -> String,
+        makeInvoiceID: (_ ruleID: String, _ occurrence: Int, _ date: String) -> String,
         resolveNumber: ([String?]) -> String,
         autoSendMasterEnabled: Bool,
         stampedAt: String,
@@ -96,7 +96,7 @@ enum NativeRecurringInvoices {
                         ?? contactsByName[rule.customerName]
                     var generated = Canonical.Invoice(
                         fromRecurringRule: rule,
-                        id: makeInvoiceID(),
+                        id: makeInvoiceID(rule.id, occurrence, rule.nextDueDate),
                         occurrence: occurrence,
                         number: resolveNumber(numbers),
                         due: addDays(rule.nextDueDate, days: rule.dueDays, calendar: calendar),
@@ -151,6 +151,22 @@ enum NativeRecurringInvoices {
             updatedRules: updatedRules,
             autoSendInvoiceIDs: autoSendIDs,
             didChange: !newInvoices.isEmpty || !updatedRules.isEmpty)
+    }
+
+    /// The id of one occurrence's invoice: the same on every device, so two
+    /// devices that generate it while offline make one invoice, not two that
+    /// could each be charged. `inv<ms>_<hash>`: `ms` is noon UTC on the
+    /// occurrence's date (the issue date is read back from it), and the hash
+    /// keeps ids apart, because `invoices.id` is unique across all accounts.
+    static func invoiceID(ownerID: String, ruleID: String, occurrence: Int, date: String) -> String {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let parts = date.split(separator: "-").compactMap { Int($0) }
+        let noon = parts.count == 3
+            ? utc.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12)) : nil
+        let digest = SHA256.hash(data: Data("\(ownerID)\u{1F}\(ruleID)\u{1F}\(occurrence)".utf8))
+        let hash = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return "inv\(Int((noon?.timeIntervalSince1970 ?? 0) * 1000))_\(hash)"
     }
 
     /// Conservative single-recipient shape (`isPlausibleEmail` parity): one

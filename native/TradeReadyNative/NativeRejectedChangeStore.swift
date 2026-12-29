@@ -172,6 +172,7 @@ struct NativeRejectedChangeStore {
     static func isSameChange(_ lhs: Canonical.MutationItem, _ rhs: Canonical.MutationItem) -> Bool {
         lhs.table == rhs.table && lhs.op == rhs.op && lhs.recordId == rhs.recordId
             && lhs.payload == rhs.payload && lhs.ifUnchangedSince == rhs.ifUnchangedSince
+            && lhs.insertOnly == rhs.insertOnly
     }
 
     /// Removes one entry (Discard, or a Retry the server then accepted).

@@ -637,15 +637,15 @@ if begin S19 "Ship the native build"; then
       warn "Stage $((10#${s#S})) isn't marked done. The build must not ship before it."
     fi
   done
-  say "Version 2.0.0 (the native release N; it must stay below the Expo rollback candidate R 2.1.1)."
-  say "The build number must be above every earlier upload of the app: native 2.0.0 used 1-3, R used 14."
-  step "Check App Store Connect › TestFlight for anything higher than 14 first."
-  ask BUILD_NO "Build number for this upload (15 unless TestFlight shows higher):"
+  say "Version 2.0.1 (the native release N; it must stay below the Expo rollback candidate R 2.1.1)."
+  say "The build number must be above every earlier upload of the app: native 2.0.0 went up to 16, R used 14."
+  step "Check App Store Connect › TestFlight for anything higher than 16 first."
+  ask BUILD_NO "Build number for this upload (17 unless TestFlight shows higher):"
   [[ "$BUILD_NO" =~ ^[0-9]+$ ]] || die "Build number must be a whole number."
   say "Dry run (prints the archive, export and upload commands; uploads nothing):"
-  sh "$REPO/native/phase-12-testflight-upload.sh" --version 2.0.0 --build "$BUILD_NO" | tail -12 | sed 's/^/    /'
-  step "Upload: load ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH and TRADEREADY_SENTRY_DSN from your secret store, then run"
-  note "  sh native/phase-12-testflight-upload.sh --version 2.0.0 --build $BUILD_NO --execute --i-am-the-owner"
+  sh "$REPO/native/phase-12-testflight-upload.sh" --version 2.0.1 --build "$BUILD_NO" | tail -12 | sed 's/^/    /'
+  step "Upload: load ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH, TRADEREADY_SENTRY_DSN and TRADEREADY_POSTHOG_API_KEY from your secret store, then run"
+  note "  sh native/phase-12-testflight-upload.sh --version 2.0.1 --build $BUILD_NO --execute --i-am-the-owner"
   note "Don't archive from Xcode's menu: it would use build number 1, which App Store Connect already has."
   pause "Press Enter once the upload is processing in App Store Connect"
   open_url "https://appstoreconnect.apple.com/apps"

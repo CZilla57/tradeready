@@ -42,13 +42,20 @@ function mockBackend({
   reservationRows = [],
   reserveInsertStatus = 201,
   requestInsertStatus = 201,
+  pageCap = 1000, // the most rows the server returns per request
 } = {}) {
   const calls = { reservePosts: [], requestPosts: [], deletes: [], pushPosts: [] };
   global.fetch = jest.fn(async (url, init = {}) => {
     const u = String(url);
     const method = init.method || "GET";
     if (u.includes("/rest/v1/settings")) return jsonRes(settingsRows);
-    if (u.includes("/rest/v1/jobs")) return jsonRes(jobsRows);
+    // Jobs and holds are read a page at a time, keyed on id, until an empty page.
+    const page = (rows) => {
+      const after = (u.match(/&id=gt\.([^&]*)/) || [])[1];
+      const all = rows.map((r, i) => ({ id: `row${String(i).padStart(5, "0")}`, ...r }));
+      return all.filter((r) => !after || r.id > after).slice(0, pageCap);
+    };
+    if (u.includes("/rest/v1/jobs")) return jsonRes(page(jobsRows));
     if (u.includes("/rest/v1/booking_reservations")) {
       if (method === "POST") {
         calls.reservePosts.push(JSON.parse(init.body));
@@ -58,7 +65,7 @@ function mockBackend({
         calls.deletes.push(u);
         return jsonRes({}, 204);
       }
-      return jsonRes(reservationRows);
+      return jsonRes(page(reservationRows));
     }
     if (u.includes("/rest/v1/bookingRequests")) {
       calls.requestPosts.push(JSON.parse(init.body));
@@ -143,6 +150,24 @@ describe("slotsCore", () => {
     const r = await slotsCore(ENV, { token: "t".repeat(48), nowMs: NOW_MS });
     const monday = r.body.slots.filter((s) => s.date === "2026-08-10");
     expect(monday[0].start).toBe("12:00");
+  });
+
+  test("jobs and holds past the server's row cap still block their time", async () => {
+    const past = { data: { id: "old", status: "complete" } };
+    mockBackend({
+      settingsRows: settingsRow(enabledSettings()),
+      jobsRows: [past, past, past, {
+        data: { id: "j1", status: "scheduled", scheduledDate: "2026-08-10", scheduledStartTime: "08:00", scheduledEndTime: "10:00", laborHours: 2 },
+      }],
+      reservationRows: [
+        { slot_date: "2026-01-05", slot_start: "10:00", slot_end: "12:00" },
+        { slot_date: "2026-01-06", slot_start: "10:00", slot_end: "12:00" },
+        { slot_date: "2026-08-10", slot_start: "10:00", slot_end: "12:00" },
+      ],
+      pageCap: 2,
+    });
+    const r = await slotsCore(ENV, { token: "t".repeat(48), nowMs: NOW_MS });
+    expect(r.body.slots.filter((s) => s.date === "2026-08-10")[0].start).toBe("12:00");
   });
 
   test("database failure → 500", async () => {

@@ -1221,6 +1221,29 @@ struct StoreIntegrationTests {
             let later = await store.refreshAutopayStatus(trigger: .foreground, now: readAt.addingTimeInterval(600))
             expect(later && autopay.statusCalls == 2, "§6.3 a foreground after 10 minutes reads again")
 
+            // A plan that reached the cloud has the server bring its visits
+            // and invoices up to date; other records don't.
+            do {
+                let runner = StoreTestRecurringRunService()
+                let runStore = AppStore(fileURL: dir.appendingPathComponent("run/store.json"), seedIfMissing: false,
+                                        recurringRunService: runner, secureSettingsStore: hostTestSecureSettingsStore())
+                runStore.scheduleBookingTestSeedSignedInOwner(subject: "user-run", binding: String(repeating: "6", count: 64))
+                runStore.scheduleBookingTestCredentials = NativeSyncCredentials(
+                    subject: "user-run", sessionBytes: Data("{\"access_token\":\"run\"}".utf8))
+                func sent(_ table: String, _ op: Canonical.MutationOp) throws {
+                    try runStore.testSettleRejectedChanges(NativeMutationPushSettlement(
+                        rejected: [], cleared: [.init(table: table, op: op, recordId: "x", payload: nil, ts: "2026-10-01T00:00:00.000Z")]))
+                }
+                try sent("jobs", .upsert)
+                for _ in 0..<20 { await Task.yield() }
+                let before = await runner.zones
+                expect(before.isEmpty, "recurring run: an ordinary job asks for nothing")
+                try sent("recurringJobs", .delete)
+                for _ in 0..<200 where await runner.zones.isEmpty { try await Task.sleep(nanoseconds: 5_000_000) }
+                let asked = await runner.zones
+                expect(asked == [TimeZone.current.identifier], "recurring run: a cancelled series asks the server once, with the phone's time zone")
+            }
+
             // The invoice banner for the plan's next invoice.
             expect(store.runRecurringInvoiceGeneration(today: "2026-11-01"), "the plan generates its Nov 1 invoice")
             let apInvoiceID = store.canonicalInvoices.first { $0.recurringInvoiceId == "rinv-p24" }?.id ?? ""
@@ -7695,6 +7718,11 @@ private final class StoreTestStripeDelivery: NativeInvoiceDelivering, @unchecked
 /// Phase 24 §6.3: an injected owner-route autopay service. `holdsRemove`
 /// parks a remove until `releaseRemove()`, so a test can act while it is in
 /// flight; `duringStatus` runs on the main actor during a status read.
+private actor StoreTestRecurringRunService: NativeRecurringRunning {
+    private(set) var zones: [String] = []
+    func run(sessionBytes: Data, timeZone: String) async throws -> Bool { zones.append(timeZone); return false }
+}
+
 private final class StoreTestAutopayService: NativeAutopayServing, @unchecked Sendable {
     var statusCalls = 0
     var statusResult: Result<NativeAutopayStatusSnapshot, NativeAutopayServiceError> = .success(.empty)

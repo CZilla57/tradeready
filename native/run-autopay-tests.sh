@@ -16,6 +16,7 @@ swiftc \
   -module-cache-path "$MODULE_CACHE" \
   "$ROOT_DIR/native/TradeReadyNative/Domain/NativeAutopay.swift" \
   "$ROOT_DIR/native/TradeReadyNative/NativeAutopayService.swift" \
+  "$ROOT_DIR/native/TradeReadyNative/NativeRecurringRunService.swift" \
   "$ROOT_DIR/native/AutopayTests/main.swift" \
   -o "$OUTPUT_PATH"
 

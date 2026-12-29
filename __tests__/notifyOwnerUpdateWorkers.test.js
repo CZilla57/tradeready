@@ -2,7 +2,7 @@
 // the owner email for a Phase 32 quote-update request names the estimate,
 // and other update events keep their existing body.
 
-const { notifyOwnerUpdate } = require('../backend-workers/lib/booking/notifyOwner');
+const { buildBookingEmail, notifyOwnerUpdate } = require('../backend-workers/lib/booking/notifyOwner');
 
 const env = { SUPABASE_URL: 'https://sb.test', SUPABASE_SERVICE_ROLE_KEY: 'srk', RESEND_API_KEY: 're_test' };
 
@@ -61,4 +61,23 @@ test('other update events keep the note block', async () => {
   expect(emails).toHaveLength(1);
   expect(emails[0].text).toContain('Their note:\nOut of town');
   expect(emails[0].text).not.toContain('Not shown for this event');
+});
+
+test.each([
+  ['portal_reschedule', 'Reschedule requested'],
+  ['portal_cancel', 'Cancellation requested'],
+])('%s names the appointment and is not called a quote request', async (event, title) => {
+  const emails = stubFetch();
+  const details = 'Change requested for "Water heater swap" (2026-08-12) — Tuesday works better';
+  await notifyOwnerUpdate(env, { userId: 'u1', settingsData: {}, event, request: { name: 'Dana Fox', jobRef: 'j1', details } });
+  expect(emails[0].subject).toBe(`${title}: Dana Fox`);
+  expect(emails[0].text).toContain(details);
+  expect(emails[0].text).not.toMatch(/quote request/i);
+});
+
+test('more work asked for from the portal does not claim to come from the booking link', () => {
+  const email = buildBookingEmail({ to: 'o@example.com', request: { source: 'portal', name: 'Dana Fox', details: 'Also fix the tap' } });
+  expect(email.subject).toBe('New work request from Dana Fox');
+  expect(email.text).toContain('customer portal');
+  expect(email.text).not.toMatch(/booking link|quote request/i);
 });

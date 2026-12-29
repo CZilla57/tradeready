@@ -509,6 +509,25 @@ struct MutationPushTests {
                && movedOnOutcome.failedTables.isEmpty,
                "P12-017: no row written (the row moved on) supersedes the change: dropped, not retried or refused")
 
+        // An insert-only change adds the row when there is none and leaves an
+        // existing one alone.
+        let generated = Canonical.MutationItem(
+            table: "invoices", op: .upsert, recordId: "inv1_a", payload: .object(["id": .string("inv1_a")]),
+            ts: "2026-09-27T10:01:00.000Z", insertOnly: true)
+        for (rows, isNew) in [(#"[{"id":"inv1_a"}]"#, true), ("[]", false)] {
+            let loader = BodyLoader { _ in (201, rows) }
+            let outcome = try await NativeSupabaseMutationPushService(
+                supabaseURL: url, publishableKey: "publishable-key", allowsWrites: true, loader: loader
+            ).push(sessionBytes: session, expectedUserSubject: subject, items: [generated])
+            let request = loader.requests[0]
+            expect(request.httpMethod == "POST" && queryValue(request, "select") == "id"
+                   && request.value(forHTTPHeaderField: "Prefer") == "resolution=ignore-duplicates,return=representation",
+                   "insert-only: a POST that ignores an existing row and says whether it wrote")
+            expect(outcome.pushedCount == (isNew ? 1 : 0) && outcome.superseded == (isNew ? [] : [generated])
+                   && outcome.remaining.isEmpty && outcome.rejected.isEmpty,
+                   "insert-only: \(isNew ? "a new row is pushed" : "an existing row supersedes the change")")
+        }
+
         let unreadable = BodyLoader { _ in (204, "") }
         let unreadableOutcome = try await NativeSupabaseMutationPushService(
             supabaseURL: url, publishableKey: "publishable-key", allowsWrites: true, loader: unreadable

@@ -81,11 +81,12 @@ struct NativeInvoicePDFDocument: Equatable, Sendable {
     var primaryLineItems: [NativeInvoicePDFLineItem] { lineItems.filter(\.isLabor) }
     var additionalLineItems: [NativeInvoicePDFLineItem] { lineItems.filter { !$0.isLabor } }
 
-    /// `invoiceIssueDate` parity: recognized `inv<ms>` timestamp IDs supply the
+    /// `invoiceIssueDate` parity: recognized `inv<ms>` timestamp IDs (with a
+    /// `_<hash>` suffix on maintenance-plan invoices) supply the
     /// issue date; legacy IDs fall back to the injected render date. The range
     /// guard rejects all-digit IDs that are not plausible timestamps.
     static func issueDate(forInvoiceID id: String, now: Date = Date()) -> Date {
-        let raw = id.hasPrefix("inv") ? String(id.dropFirst(3)) : id
+        let raw = id.hasPrefix("inv") ? String(id.dropFirst(3).prefix { $0 != "_" }) : id
         guard raw.allSatisfy(\.isNumber), let ms = Double(raw) else { return now }
         let date = Date(timeIntervalSince1970: ms / 1000)
         let year = Calendar(identifier: .gregorian).component(.year, from: date)

@@ -124,6 +124,15 @@ async function fetchInvoiceForUser(env, userId, invoiceId) {
   return rows.length ? rows[0] : null;
 }
 
+// Every invoice row (deleted ones included) for one plan occurrence.
+async function fetchOccurrenceInvoices(env, userId, planId, occurrenceNumber) {
+  return sbGet(
+    env,
+    `invoices?user_id=eq.${enc(userId)}&data->>recurringInvoiceId=eq.${enc(planId)}` +
+      `&data->>occurrenceNumber=eq.${enc(occurrenceNumber)}&select=id,user_id,data,deleted`
+  );
+}
+
 async function fetchPlanForUser(env, userId, planId) {
   const rows = await sbGet(env, `recurringInvoices?id=eq.${enc(planId)}&user_id=eq.${enc(userId)}&select=id,user_id,data,deleted`);
   return rows.length ? rows[0] : null;
@@ -207,16 +216,24 @@ async function fetchRecentChargesForUser(env, userId, sinceIso) {
 
 // The claim (spec §4.6 step 1): insert-first with on_conflict +
 // ignore-duplicates. Returns the new row, or null when another run already
-// holds (user, invoice, attempt).
+// holds (user, invoice, attempt), or a claim for another invoice holds the
+// same plan occurrence. on_conflict covers only the first; the occurrence
+// index (20261229_autopay_occurrence_email_retry.sql) answers 409/23505.
 async function claimCharge(env, row, { now = new Date() } = {}) {
   const stamp = now.toISOString();
-  const rows = await sbWrite(
-    env,
-    'POST',
-    'autopay_charges?on_conflict=user_id,invoice_id,attempt',
-    { attempt: 1, ...row, created_at: stamp, updated_at: stamp },
-    'return=representation,resolution=ignore-duplicates'
-  );
+  let rows;
+  try {
+    rows = await sbWrite(
+      env,
+      'POST',
+      'autopay_charges?on_conflict=user_id,invoice_id,attempt',
+      { attempt: 1, ...row, created_at: stamp, updated_at: stamp },
+      'return=representation,resolution=ignore-duplicates'
+    );
+  } catch (err) {
+    if (err.status === 409 && /23505/.test(err.message)) return null;
+    throw err;
+  }
   return Array.isArray(rows) && rows.length ? rows[0] : null;
 }
 
@@ -301,6 +318,7 @@ module.exports = {
   fetchStripeAccountId,
   fetchStripeAccountsForUsers,
   fetchInvoiceForUser,
+  fetchOccurrenceInvoices,
   fetchPlanForUser,
   fetchEnrollmentById,
   fetchEnrollmentsForPlan,

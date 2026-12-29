@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Pure recurring-job occurrence generator, mirroring
@@ -21,6 +22,11 @@ import Foundation
 /// - Advances `occurrenceCount` / `lastGeneratedDate` / `nextDueDate` per
 ///   occurrence and deactivates the rule at count/date boundaries.
 /// - Paused rules (`isActive == false`) generate nothing.
+/// - The server creates visits 60 days ahead
+///   (`backend-workers/lib/recurring/visits.js`). Through the date it has
+///   covered (``serverCoveredThrough(_:)``) this only advances the rule: a
+///   visit missing there is one the owner deleted. Past it, or when the server
+///   has not run, this creates what is due.
 /// - Date math retains the JavaScript setter-overflow behavior via
 ///   `RecurrenceRules.nextDate` (2026-01-31 + one month is 2026-03-03); it
 ///   must NOT be clamped with Calendar.
@@ -69,7 +75,8 @@ enum NativeRecurringJobs {
                 guard let cadence = RecurrenceCadence(rawValue: rule.cadence) else { break }
                 let occurrence = rule.occurrenceCount + 1
                 let key = dedupeKey(ruleID: rule.id, occurrence: occurrence)
-                if !seen.contains(key) {
+                let serverMadeIt = serverCoveredThrough(rule).map { rule.nextDueDate <= $0 } ?? false
+                if !seen.contains(key), !serverMadeIt {
                     let dueDate = rule.nextDueDate
                     newJobs.append(Canonical.Job(
                         generatedFrom: rule,
@@ -109,6 +116,53 @@ enum NativeRecurringJobs {
             updatedRules: updatedRules,
             didChange: !newJobs.isEmpty || !updatedRules.isEmpty
         )
+    }
+
+    /// The id of one visit: the same on every device and on the server, so
+    /// however many of them make it there is one. The date is not part of it,
+    /// because changing the plan can move the visit.
+    static func jobID(ownerID: String, ruleID: String, occurrence: Int) -> String {
+        let digest = SHA256.hash(data: Data("\(ownerID)\u{1F}\(ruleID)\u{1F}\(occurrence)".utf8))
+        return "jrv_" + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The rule key the server records its work under.
+    static let visitPlanKey = "visitPlan"
+
+    /// The last date the server has created this rule's visits through.
+    static func serverCoveredThrough(_ rule: Canonical.RecurringJob) -> String? {
+        guard case let .object(plan)? = rule.preservation.unknownFields[visitPlanKey],
+              case let .string(through)? = plan["through"] else { return nil }
+        return through
+    }
+
+    /// A paused rule made active again. Visits whose date passed while it was
+    /// paused are skipped, not created late. A skipped visit doesn't use up a
+    /// "number of jobs" limit; one the owner kept on the calendar does.
+    static func resumed(
+        _ paused: Canonical.RecurringJob,
+        jobs: [Canonical.Job],
+        today: String,
+        calendar: Calendar = .current
+    ) -> Canonical.RecurringJob {
+        var rule = paused
+        rule.isActive = true
+        rule.preservation.unknownFields[visitPlanKey] = nil
+        let kept = Set(jobs.filter { $0.recurringJobId == rule.id }.compactMap(\.occurrenceNumber))
+        while rule.nextDueDate < today, !isEndConditionMet(rule),
+              let cadence = RecurrenceCadence(rawValue: rule.cadence) {
+            let next = RecurrenceRules.nextDate(
+                after: rule.nextDueDate, cadence: cadence, anchorDay: anchorDay(rule), calendar: calendar)
+            guard next > rule.nextDueDate else { break }
+            rule.occurrenceCount += 1
+            if kept.contains(rule.occurrenceCount) {
+                rule.lastGeneratedDate = rule.nextDueDate
+            } else if let count = rule.endCount {
+                rule.endCount = count + 1
+            }
+            rule.nextDueDate = next
+        }
+        return rule
     }
 
     /// Local-frame "YYYY-MM-DD" for `date` — the same frame the recurrence
