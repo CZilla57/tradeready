@@ -12,6 +12,7 @@ swiftc \
   "$ROOT_DIR/native/TradeReadyNative/Domain/CanonicalModels.swift" \
   "$ROOT_DIR/native/TradeReadyNative/Domain/FinancialDomain.swift" \
   "$ROOT_DIR/native/TradeReadyNative/Domain/NativeCashBasis.swift" \
+  "$ROOT_DIR/native/TradeReadyNative/Domain/NativeMileage.swift" \
   "$ROOT_DIR/native/TradeReadyNative/Domain/NativeTaxSettings.swift" \
   "$ROOT_DIR/native/TradeReadyNative/NativeTaxBreakdown.swift" \
   "$ROOT_DIR/native/HostTestSupport/SwiftSourceScan.swift" \

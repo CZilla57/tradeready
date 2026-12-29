@@ -252,12 +252,15 @@ struct StoreIntegrationTests {
                 expect(afterDuplicate.count == 2
                        && savedDuplicate?.title == "Second panel job"
                        && savedDuplicate?.materials.count == 1
-                       && savedDuplicate?.jobCosts == nil
+                       && savedDuplicate?.jobCosts?.count == 2
+                       && savedDuplicate?.jobCosts?.map(\.id) == unchangedSource?.jobCosts?.map(\.id)
+                       && savedDuplicate?.jobCosts?.map(\.unitCost) == unchangedSource?.jobCosts?.map(\.unitCost)
+                       && savedDuplicate?.estimateTotal == unchangedSource?.estimateTotal
                        && savedDuplicate?.changeOrders == nil
                        && savedDuplicate?.recurringJobId == nil
                        && savedDuplicate?.photos == nil
                        && savedDuplicate?.archivedAt == nil,
-                       "saved duplicate carries pricing but clears source lifecycle and field metadata")
+                       "saved duplicate carries pricing with its direct costs but clears source lifecycle and field metadata")
                 expect(unchangedSource?.recurringJobId == "rj-9"
                        && unchangedSource?.changeOrders?.count == 2
                        && unchangedSource?.jobCosts?.count == 2,
@@ -3757,7 +3760,7 @@ struct StoreIntegrationTests {
             // commits through the same path.
             var editor = store.taxSettingsEditor
             expect(editor.rateText == "22" && editor.selectedMethod == .mileage
-                   && editor.mileageRate == Decimal(string: "0.7"),
+                   && editor.mileageRate == BusinessMileageRate.irs.rate(on: BusinessSettings.today),
                    "12.00b.3 the tax sheet seeds String(rate), the stored method and the mileage rate")
             editor.rateText = " 12.5% "
             editor.select(.actual)

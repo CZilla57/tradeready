@@ -170,6 +170,7 @@ extension Canonical.Job {
         self.materials = rule.materials
         self.materialMarkup = rule.materialMarkup
         self.jobCosts = rule.jobCosts
+        self.pricingInputs = rule.pricingInputs
         self.overhead = rule.overhead
         self.margin = rule.margin
         self.notes = rule.notes

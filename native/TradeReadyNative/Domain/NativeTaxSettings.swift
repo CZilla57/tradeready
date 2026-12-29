@@ -260,13 +260,13 @@ struct NativeTaxSettingsEditor: Equatable {
     /// RN's `method` state: the stored string as-is, so a value outside the
     /// union still counts as chosen for the unset note, as `!method` does.
     private(set) var storedMethod: String?
-    /// `settings.mileageRate ?? DEFAULT_MILEAGE_RATE` (:83), for the help copy.
+    /// The rate for a trip today, for the help copy.
     let mileageRate: Decimal
 
-    init(settings: Canonical.Settings?) {
+    init(settings: Canonical.Settings?, today: String = NativeCashBasis.ymd(Date())) {
         rateText = NativeTaxSettings.rateSeedText(settings?.taxIncomeRate)
         storedMethod = settings?.vehicleDeductionMethod
-        mileageRate = settings?.mileageRate ?? TaxWindowSettings().mileageRate
+        mileageRate = NativeMileage.effectiveRate(settings).rate(on: today)
     }
 
     /// The chip shown as selected: nil when unset or outside the union.

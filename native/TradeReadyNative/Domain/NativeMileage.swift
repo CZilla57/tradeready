@@ -6,9 +6,9 @@ import Foundation
 // canonical record projection used by `screens/AddTripScreen.tsx`. No I/O and no
 // canonical writes happen here — callers hand the projection to the store.
 //
-// Rate resolution: RN keeps a single user-set `settings.mileageRate` (labelled
-// "per tax year" in Settings copy) with a default of 0.70; there is no per-year
-// table. That contract is reproduced exactly (see the phase 9 contract doc §7).
+// Rate resolution: each trip gets the IRS rate in effect on its date
+// (`BusinessMileageRate`), unless the owner typed their own rate. RN kept one
+// rate for every trip, 0.70 by default; that stored default means "IRS rate".
 
 struct NativeMileageSummary: Equatable {
     var tripCount: Int
@@ -44,7 +44,7 @@ enum NativeTripValidationError: Equatable {
 }
 
 enum NativeMileage {
-    /// IRS standard mileage rate default ($/mile).
+    /// The value stored when the owner has not typed a rate.
     static let defaultMileageRate = FinancialDecimal.value("0.70")
 
     /// Label used when a trip endpoint is the user's base rather than a job.
@@ -69,11 +69,13 @@ enum NativeMileage {
         trips: [Canonical.Trip],
         start: Date,
         end: Date,
-        rate: Decimal
+        rate: BusinessMileageRate
     ) -> NativeMileageSummary {
         let inRange = trips.filter { NativeCashBasis.isInRange($0.date, start: start, end: end) }
         let totalMiles = roundTenths(inRange.reduce(Decimal.zero) { $0 + $1.miles })
-        let deduction = FinancialDecimal.javascriptCents(totalMiles * rate)
+        let deduction = FinancialDecimal.javascriptCents(rate.deduction(
+            for: inRange.map { (date: $0.date, miles: $0.miles) }, roundingMiles: roundTenths
+        ))
         return NativeMileageSummary(tripCount: inRange.count, totalMiles: totalMiles, deduction: deduction)
     }
 
@@ -82,9 +84,21 @@ enum NativeMileage {
         String(format: "%.1f mi", NSDecimalNumber(decimal: miles).doubleValue)
     }
 
-    /// `settings.mileageRate ?? DEFAULT_MILEAGE_RATE`.
-    static func effectiveRate(_ settings: Canonical.Settings?) -> Decimal {
-        settings?.mileageRate ?? defaultMileageRate
+    static func effectiveRate(_ settings: Canonical.Settings?) -> BusinessMileageRate {
+        guard let settings,
+              settings.mileageRateIsCustom == true || settings.mileageRate != defaultMileageRate
+        else { return .irs }
+        return .custom(settings.mileageRate)
+    }
+
+    /// "$0.765/mi", or "IRS rates" when the trips span a rate change.
+    static func rateText(
+        _ rate: BusinessMileageRate, trips: [Canonical.Trip], start: Date, end: Date
+    ) -> String {
+        let used = Set(trips.filter { NativeCashBasis.isInRange($0.date, start: start, end: end) }
+            .map { rate.rate(on: $0.date) })
+        if used.count > 1 { return "IRS rates" }
+        return BusinessMileageRate.text(used.first ?? rate.rate(on: NativeCashBasis.ymd(end))) + "/mi"
     }
 
     /// `generateTripId`: `Date.now()` + a short base-36 suffix. The suffix is

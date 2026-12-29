@@ -253,7 +253,7 @@ private func testTaxBlock() {
         ],
         expenses: [], trips: [],
         values: NativeTaxSettingsValues(taxIncomeRate: 10, vehicleDeductionMethod: .mileage),
-        mileageRate: decimal("0.7"),
+        mileageRate: .custom(decimal("0.7")),
         now: july6
     )
     expectEqual(block.periodLabel, "Jun 1 – Aug 31", "the tax period label")
@@ -269,7 +269,7 @@ private func testTaxBlock() {
         expenses: [expense()],
         trips: [],
         values: NativeTaxSettingsValues(),
-        mileageRate: decimal("0.7"),
+        mileageRate: .custom(decimal("0.7")),
         now: july6
     )
     expectEqual(unset.incomeRateSet, false, "an unset income rate is flagged for the coach caveat")
@@ -285,7 +285,7 @@ private func testSnapshotStampsAndTaxPresence() {
         customers: [customer(#"{"id":"c1","name":"Ada"}"#)],
         expenses: [], trips: [],
         values: NativeTaxSettingsValues(taxIncomeRate: 10, vehicleDeductionMethod: .mileage),
-        mileageRate: decimal("0.7"),
+        mileageRate: .custom(decimal("0.7")),
         now: july6
     )
     expectEqual(snapshot.asOf, "2026-07-06", "asOf is the UTC date of the snapshot moment")
@@ -300,7 +300,7 @@ private func testSnapshotStampsAndTaxPresence() {
 
     let withoutTax = NativeBusinessSnapshotEngine.make(
         invoices: [], jobs: [], customers: [], expenses: [], trips: [],
-        values: NativeTaxSettingsValues(), mileageRate: decimal("0.7"),
+        values: NativeTaxSettingsValues(), mileageRate: .custom(decimal("0.7")),
         now: july6, includeTax: false
     )
     expectEqual(withoutTax.tax, nil, "a failed tax input leaves the block ABSENT, never zeroed")
@@ -325,7 +325,7 @@ private func testLeadSourceBlock() {
     func make(_ customers: [Canonical.Customer]) -> NativeBusinessSnapshot {
         NativeBusinessSnapshotEngine.make(
             invoices: invoices, jobs: jobs, customers: customers, expenses: [], trips: [],
-            values: NativeTaxSettingsValues(), mileageRate: decimal("0.7"), now: july6
+            values: NativeTaxSettingsValues(), mileageRate: .custom(decimal("0.7")), now: july6
         )
     }
 
@@ -356,7 +356,7 @@ private func testReferralBlock() {
     func make(_ customers: [Canonical.Customer]) -> NativeBusinessSnapshot {
         NativeBusinessSnapshotEngine.make(
             invoices: invoices, jobs: [], customers: customers, expenses: [], trips: [],
-            values: NativeTaxSettingsValues(), mileageRate: decimal("0.7"), now: july6
+            values: NativeTaxSettingsValues(), mileageRate: .custom(decimal("0.7")), now: july6
         )
     }
     let noReferrer = make([customer(#"{"id":"c_alex","name":"Alex","leadSource":"referral"}"#)])

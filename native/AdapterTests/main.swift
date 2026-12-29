@@ -386,11 +386,13 @@ run("job duplication carries only the production whitelist") {
            && duplicate.margin == source.margin
            && duplicateMaterials == sourceMaterials,
            "duplicate carries the exact priced estimate and material records")
+    let duplicateCosts = try json(duplicate.jobCosts), sourceCosts = try json(source.jobCosts)
+    expect(source.jobCosts?.isEmpty == false && duplicateCosts == sourceCosts,
+           "duplicate carries the direct costs its copied total includes")
     expect(duplicate.scheduledDate == nil
            && duplicate.scheduledStartTime == nil
            && duplicate.scheduledEndTime == nil
            && duplicate.laborBreakdown == nil
-           && duplicate.jobCosts == nil
            && duplicate.invoiceId == nil
            && duplicate.photos == nil
            && duplicate.timeSessions == nil
@@ -402,7 +404,7 @@ run("job duplication carries only the production whitelist") {
            && duplicate.archivedAt == nil
            && duplicate.importBatchId == nil
            && duplicate.estimateValidUntil == nil,
-           "duplicate clears schedule, lifecycle, recurrence, field-work, cost, and sync metadata")
+           "duplicate clears schedule, lifecycle, recurrence, field-work, and sync metadata")
     let duplicateFields = try object(duplicate)
     expect(duplicateFields["invoiceId"] == .null, "duplicate writes the React Native null invoice link")
     let sourceAfter = try json(source)
@@ -444,6 +446,78 @@ run("job duplication excludes the estimate valid-until date") {
            "the duplicate has no estimateValidUntil key")
     expect(draft.canonicalTemplate.estimateSentAt == nil && draft.canonicalTemplate.status == "lead",
            "the duplicate is an unsent lead")
+}
+
+run("saving a price again without changes keeps the price") {
+    let source: Canonical.Job = try field("job", rich)
+    var settings: Canonical.Settings = try field("settings", rich)
+    let unpriced = NativeJobPricingDraft(job: source, settings: settings)
+    expect(source.pricingInputs == nil && unpriced.minimumJobFee == settings.minimumJobFee
+           && unpriced.travelMiles == 0 && !unpriced.isEmergency && unpriced.taxPercent == 0,
+           "a job priced before the inputs were saved starts from Settings")
+
+    var draft = unpriced
+    draft.laborHours = 8
+    draft.isEmergency = true
+    draft.emergencyMultiplier = 2
+    draft.travelMiles = 30
+    draft.travelFeePerMile = 3
+    draft.minimumJobFee = 90
+    draft.taxPercent = 8
+    let saved = try CanonicalUIAdapters.canonical(from: draft, baseline: source)
+    var plain = draft
+    plain.isEmergency = false; plain.travelMiles = 0; plain.taxPercent = 0
+    expect(saved.estimateTotal > PricingEngine.calculate(plain.input).total, "the inputs raise the price")
+
+    // Stored, synced and read back, with different Settings by then.
+    settings.minimumJobFee = 500; settings.travelFeePerMile = 9; settings.emergencyMultiplier = 5
+    let reloaded: Canonical.Job = try decoder.decode(Canonical.Job.self, from: encoder.encode(saved))
+    let reopened = NativeJobPricingDraft(job: reloaded, settings: settings)
+    let again = try CanonicalUIAdapters.canonical(from: reopened, baseline: reloaded)
+    expect(reopened.input == draft.input && again.estimateTotal == saved.estimateTotal,
+           "reopening and saving gives the same total")
+    expect(reopened.totalReplaced(by: PricingEngine.calculate(reopened.input).total) == nil,
+           "an unchanged price is not announced as a change")
+    var typed = reloaded
+    typed.estimateTotal = saved.estimateTotal + 1_000
+    let typedDraft = NativeJobPricingDraft(job: typed, settings: settings)
+    expect(typedDraft.totalReplaced(by: PricingEngine.calculate(typedDraft.input).total) == typed.estimateTotal,
+           "a total typed in by hand is announced before a save replaces it")
+
+    // Copies and repeats start from the same price.
+    let copy = try CanonicalUIAdapters.duplicateJob(saved, id: "j_copy", createdAt: Date()).canonicalTemplate
+    let copyAgain = try CanonicalUIAdapters.canonical(
+        from: NativeJobPricingDraft(job: copy, settings: settings), baseline: copy)
+    expect(copyAgain.estimateTotal == saved.estimateTotal, "a duplicated job re-saves at the same total")
+    let rule = try CanonicalUIAdapters.recurringJob(
+        from: saved, id: "rj_price", startDate: "2026-06-01", cadence: .monthly,
+        endCondition: .never, endCount: nil, endDate: nil, createdAt: "2026-06-01")
+    let ruleInputs = try json(rule.pricingInputs), savedInputs = try json(saved.pricingInputs)
+    expect(ruleInputs == savedInputs, "a repeating job keeps the inputs")
+
+    // Good / better / best options carry them both ways.
+    let tier = Canonical.QuoteTier(id: "qt_price", name: "Good", pricingOf: saved)
+    let tierDraft = NativeJobPricingDraft(job: saved, tier: tier, settings: settings)
+    expect(PricingEngine.calculate(tierDraft.input).total == saved.estimateTotal, "an option re-saves at the same total")
+    var mirrored = source
+    mirrored.applyCalculatorPricing(of: tier)
+    let mirroredInputs = try json(mirrored.pricingInputs)
+    expect(mirroredInputs == savedInputs, "choosing an option brings its inputs to the job")
+}
+
+run("the mileage rate switches between the IRS rate and the owner's own") {
+    var edit = try CanonicalUIAdapters.edit(try field("settings", rich, as: Canonical.Settings.self))
+    edit.value.usesIRSMileageRate = true
+    let irs = try CanonicalUIAdapters.canonical(from: edit)
+    expect(irs.mileageRate == Decimal(string: "0.7")! && irs.mileageRateIsCustom != true && edit.value.usesIRSMileageRate, "on uses the IRS rate")
+    edit.value.usesIRSMileageRate = false
+    let today = BusinessMileageRate.irs.rate(on: BusinessSettings.today)
+    let own = try CanonicalUIAdapters.canonical(from: edit)
+    expect(own.mileageRate == today && own.mileageRateIsCustom == true, "off starts from today's IRS rate")
+    edit.value.mileageRate = 0.7
+    let seventy = try CanonicalUIAdapters.canonical(from: edit)
+    expect(seventy.mileageRate == Decimal(string: "0.7")! && seventy.mileageRateIsCustom == true && !edit.value.usesIRSMileageRate,
+           "typing the old default keeps the owner's own rate")
 }
 
 run("pricing draft updates only calculator-owned canonical fields") {

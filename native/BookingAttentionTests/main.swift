@@ -71,6 +71,28 @@ private func change(id: String = "bkpr_change", handledAt: String? = nil,
     return request
 }
 
+private func testDeclinableBooking() {
+    func declinable(_ request: Canonical.BookingRequest, _ record: Canonical.Job) -> Bool {
+        NativeBookingAttention.declinableBooking(for: record, requests: [request])?.id == request.id
+    }
+    for status in ["booked", "confirmed", "reschedule_requested"] {
+        expect(declinable(booked(status: status), job()), "a \(status) booking can be declined from its job")
+    }
+    for status in ["declined", "cancelled", "new", "converted"] {
+        expect(!declinable(booked(status: status), job()), "a \(status) booking cannot be declined")
+    }
+    expect(declinable(booked(stamped: nil), job()), "the lead job links without the stamp")
+    expect(!declinable(booked(), job(id: "other")), "another job is not affected")
+    for status in ["in_progress", "complete", "invoiced", "paid", "declined"] {
+        expect(!declinable(booked(), job(status: status)), "a \(status) job is past declining")
+    }
+    expect(!declinable(booked(), job(archivedAt: "2026-08-08")), "an archived job is past declining")
+    var billed = job()
+    billed.invoiceId = "inv1"
+    expect(!declinable(booked(), billed), "an invoiced job is past declining")
+}
+testDeclinableBooking()
+
 private func freeNew(id: String = "bk_free") -> Canonical.BookingRequest {
     decodeRequest("""
     {"id":"\(id)","status":"new","name":"Pat Lee","phone":"","email":"","address":"",

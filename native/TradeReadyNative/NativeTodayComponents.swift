@@ -312,7 +312,8 @@ struct NativeTodayOverdueInvoiceRow: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(nativeTodayMoney(invoice.amount))
+                    // What is still owed, like the Overdue total above the list.
+                    Text(nativeTodayMoney(NativeTodayBriefing.overdueTotal([invoice])))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(isSerious ? Color.tradeDangerText : Color.tradeWarningText)
                         .monospacedDigit()

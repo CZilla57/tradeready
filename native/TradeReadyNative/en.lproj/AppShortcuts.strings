@@ -1,0 +1,17 @@
+/* What people can say to Siri. Every phrase in NativeAppIntents.swift needs a line here: without this file the build has no language to train Siri on. */
+"What's my next job in ${applicationName}" = "What's my next job in ${applicationName}";
+"What's next in ${applicationName}" = "What's next in ${applicationName}";
+"Start a trip in ${applicationName}" = "Start a trip in ${applicationName}";
+"Start tracking miles in ${applicationName}" = "Start tracking miles in ${applicationName}";
+"Stop my trip in ${applicationName}" = "Stop my trip in ${applicationName}";
+"Finish my trip in ${applicationName}" = "Finish my trip in ${applicationName}";
+"I'm on my way in ${applicationName}" = "I'm on my way in ${applicationName}";
+"Tell my customer I'm on my way in ${applicationName}" = "Tell my customer I'm on my way in ${applicationName}";
+"Clock in in ${applicationName}" = "Clock in in ${applicationName}";
+"Start the clock in ${applicationName}" = "Start the clock in ${applicationName}";
+"Clock out in ${applicationName}" = "Clock out in ${applicationName}";
+"Stop the clock in ${applicationName}" = "Stop the clock in ${applicationName}";
+"Log an expense in ${applicationName}" = "Log an expense in ${applicationName}";
+"Add an expense in ${applicationName}" = "Add an expense in ${applicationName}";
+"How much am I owed in ${applicationName}" = "How much am I owed in ${applicationName}";
+"What's outstanding in ${applicationName}" = "What's outstanding in ${applicationName}";

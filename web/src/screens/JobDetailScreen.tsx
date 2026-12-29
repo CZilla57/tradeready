@@ -174,9 +174,9 @@ function JobPricingEditor({ job }: { job: Job }) {
     setBusy(true);
     setError(null);
     try {
-      // Recompute the derived total the mobile way (travel/tax 0, non-emergency;
-      // minimumJobFee from settings) over the edited inputs + materials +
-      // direct-cost lines.
+      // Recompute the derived total the mobile way over the edited inputs +
+      // materials + direct-cost lines. Emergency, travel, minimum fee and tax
+      // come from the saved price when the app recorded them.
       const estimateTotal = estimateTotalFromPricing({
         laborHours: pricing.laborHours!,
         laborRate: pricing.laborRate!,
@@ -186,6 +186,7 @@ function JobPricingEditor({ job }: { job: Job }) {
         overheadPercent: pricing.overhead!,
         marginPercent: pricing.margin!,
         minimumJobFee: settings?.minimumJobFee ?? 75,
+        ...job.pricingInputs,
       });
       await updateJobPricing(
         job.id,

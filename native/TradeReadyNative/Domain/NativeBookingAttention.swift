@@ -209,6 +209,22 @@ public enum NativeBookingAttention {
         (request.handledAt ?? "").isEmpty
     }
 
+    /// The online booking the owner can still turn down from its job: the
+    /// server accepts a decline from these statuses only, and a job with an
+    /// invoice, or work started or finished, is past declining.
+    public static func declinableBooking(
+        for job: Canonical.Job,
+        requests: [Canonical.BookingRequest]
+    ) -> Canonical.BookingRequest? {
+        guard (job.archivedAt ?? "").isEmpty, (job.invoiceId ?? "").isEmpty,
+              ["lead", "estimate_sent", "approved", "scheduled"].contains(job.status)
+        else { return nil }
+        return requests.first {
+            $0.kind == "booked" && NativeBookingIntake.convertibleSlotStatuses.contains($0.status)
+                && linkedJobID($0, jobsByID: [job.id: job]) == job.id
+        }
+    }
+
     /// Fix round 1 (Task 12e review I1): the job a booking-family request is
     /// linked to: its stamp, or, when the stamp never landed, the lead job
     /// intake made for it, whose id is deterministic (`jbk_<requestId>`, RN

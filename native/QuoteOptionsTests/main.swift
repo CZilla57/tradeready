@@ -205,6 +205,7 @@ private func pricingMatches(_ job: Canonical.Job, _ tier: Canonical.QuoteTier) -
         && sameJSON(job.materials, tier.materials)
         && sameJSON(job.jobCosts, tier.jobCosts)
         && sameJSON(job.laborBreakdown, tier.laborBreakdown)
+        && sameJSON(job.pricingInputs, tier.pricingInputs)
 }
 
 private func approval(

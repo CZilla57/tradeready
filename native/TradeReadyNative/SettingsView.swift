@@ -248,7 +248,7 @@ struct PricingSettings: View {
         Section("MARKUP & MARGIN") { percent("Material markup", $store.settings.materialMarkup); percent("Overhead", $store.settings.overheadPercent); percent("Profit margin", $store.settings.marginPercent) }
         Section("MINIMUMS & TRAVEL") {
             CurrencyField(title: "Minimum job fee", value: $store.settings.minimumJobFee)
-            CurrencyField(title: "Mileage rate", value: $store.settings.mileageRate)
+            NativeMileageRateRows(settings: $store.settings)
             LabeledContent("Emergency multiplier") {
                 HStack(spacing: 2) {
                     TextField("1", value: $store.settings.emergencyMultiplier, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 60)

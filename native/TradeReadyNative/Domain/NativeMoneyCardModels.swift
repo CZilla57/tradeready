@@ -896,7 +896,7 @@ struct NativeMoneyJobProfitabilityCard: Equatable {
 /// stays useful before 9.11 wires the log screen.
 struct NativeMoneyMileageCard: Equatable {
     var summary: NativeMileageSummary
-    var rate: Decimal
+    var rate: BusinessMileageRate
     var deductionText: String
     var subtitle: String
 
@@ -904,7 +904,7 @@ struct NativeMoneyMileageCard: Equatable {
         trips: [Canonical.Trip],
         start: Date,
         end: Date,
-        rate: Decimal
+        rate: BusinessMileageRate
     ) -> NativeMoneyMileageCard {
         let summary = NativeMileage.summary(trips: trips, start: start, end: end, rate: rate)
         let tripLabel = NativeMoneyFormat.plural(summary.tripCount, "trip", "trips")
@@ -913,7 +913,7 @@ struct NativeMoneyMileageCard: Equatable {
             rate: rate,
             deductionText: NativeMoneyFormat.money(summary.deduction),
             subtitle: "\(NativeMoneyFormat.miles(summary.totalMiles)) · \(tripLabel) · "
-                + "\(NativeMoneyFormat.money(rate))/mi"
+                + NativeMileage.rateText(rate, trips: trips, start: start, end: end)
         )
     }
 }
@@ -933,7 +933,7 @@ struct NativeMoneyTaxCard: Equatable {
         expenses: [Canonical.Expense],
         trips: [Canonical.Trip],
         values: NativeTaxSettingsValues,
-        mileageRate: Decimal,
+        mileageRate: BusinessMileageRate,
         now: Date
     ) -> NativeMoneyTaxCard {
         var settings = values.taxWindowSettings
@@ -1105,7 +1105,7 @@ struct NativeMoneyOverview: Equatable {
         trips: [Canonical.Trip],
         pricebook: [Canonical.PricebookEntry],
         taxValues: NativeTaxSettingsValues,
-        mileageRate: Decimal,
+        mileageRate: BusinessMileageRate,
         laborCostRate: Decimal?,
         customers: [Canonical.Customer] = [],
         now: Date

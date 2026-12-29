@@ -384,6 +384,42 @@ public extension Canonical {
         }
     }
 
+    /// The calculator inputs that are part of a saved price but have no field
+    /// of their own: emergency rate, travel, minimum fee and tax. Saved with
+    /// the price, so reopening the calculator and saving again gives the same
+    /// total. Jobs priced before this existed have none. Never customer-facing.
+    struct PricingInputs: Codable {
+        public var travelMiles, travelFeePerMile: Decimal?
+        public var isEmergency: Bool?
+        public var emergencyMultiplier, minimumJobFee, taxPercent: Decimal?
+        public var preservation: Preservation
+        public init(
+            travelMiles: Decimal, travelFeePerMile: Decimal, isEmergency: Bool,
+            emergencyMultiplier: Decimal, minimumJobFee: Decimal, taxPercent: Decimal,
+            preservation: Preservation = .init()
+        ) {
+            self.travelMiles = travelMiles; self.travelFeePerMile = travelFeePerMile
+            self.isEmergency = isEmergency; self.emergencyMultiplier = emergencyMultiplier
+            self.minimumJobFee = minimumJobFee; self.taxPercent = taxPercent
+            self.preservation = preservation
+        }
+        public init(from decoder: Decoder) throws {
+            var o = try ObjectReader(decoder)
+            travelMiles = try o.optional("travelMiles"); travelFeePerMile = try o.optional("travelFeePerMile")
+            isEmergency = try o.optional("isEmergency"); emergencyMultiplier = try o.optional("emergencyMultiplier")
+            minimumJobFee = try o.optional("minimumJobFee"); taxPercent = try o.optional("taxPercent")
+            preservation = o.finish()
+        }
+        public func encode(to encoder: Encoder) throws {
+            var o = ObjectWriter(preservation)
+            try o.putOptional(travelMiles, for: "travelMiles"); try o.putOptional(travelFeePerMile, for: "travelFeePerMile")
+            try o.putOptional(isEmergency, for: "isEmergency")
+            try o.putOptional(emergencyMultiplier, for: "emergencyMultiplier")
+            try o.putOptional(minimumJobFee, for: "minimumJobFee"); try o.putOptional(taxPercent, for: "taxPercent")
+            try o.encode(to: encoder)
+        }
+    }
+
     struct JobCost: Codable {
         public var id, label: String
         public var category: JobCostCategory
@@ -790,6 +826,7 @@ public extension Canonical {
         public var materials: [Material]
         public var materialMarkup: Decimal
         public var jobCosts: [JobCost]?
+        public var pricingInputs: PricingInputs?
         public var overhead, margin, estimateTotal: Decimal
         public var preservation: Preservation
         public init(
@@ -802,6 +839,7 @@ public extension Canonical {
             materials: [Material],
             materialMarkup: Decimal,
             jobCosts: [JobCost]? = nil,
+            pricingInputs: PricingInputs? = nil,
             overhead: Decimal,
             margin: Decimal,
             estimateTotal: Decimal,
@@ -816,6 +854,7 @@ public extension Canonical {
             self.materials = materials
             self.materialMarkup = materialMarkup
             self.jobCosts = jobCosts
+            self.pricingInputs = pricingInputs
             self.overhead = overhead
             self.margin = margin
             self.estimateTotal = estimateTotal
@@ -827,6 +866,7 @@ public extension Canonical {
             laborHours = try o.required("laborHours"); laborBreakdown = try o.optional("laborBreakdown")
             laborRate = try o.required("laborRate"); materials = try o.required("materials")
             materialMarkup = try o.required("materialMarkup"); jobCosts = try o.optional("jobCosts")
+            pricingInputs = try o.optional("pricingInputs")
             overhead = try o.required("overhead"); margin = try o.required("margin")
             estimateTotal = try o.required("estimateTotal"); preservation = o.finish()
         }
@@ -836,6 +876,7 @@ public extension Canonical {
             try o.put(laborHours, for: "laborHours"); try o.putOptional(laborBreakdown, for: "laborBreakdown")
             try o.put(laborRate, for: "laborRate"); try o.put(materials, for: "materials")
             try o.put(materialMarkup, for: "materialMarkup"); try o.putOptional(jobCosts, for: "jobCosts")
+            try o.putOptional(pricingInputs, for: "pricingInputs")
             try o.put(overhead, for: "overhead"); try o.put(margin, for: "margin")
             try o.put(estimateTotal, for: "estimateTotal"); try o.encode(to: encoder)
         }
@@ -1035,6 +1076,7 @@ public extension Canonical {
         public var materials: [Material]
         public var materialMarkup: Decimal
         public var jobCosts: [JobCost]?
+        public var pricingInputs: PricingInputs?
         public var overhead, margin: Decimal
         public var notes: String
         public var invoiceId: String?
@@ -1072,6 +1114,7 @@ public extension Canonical {
             laborHours = try o.required("laborHours"); laborBreakdown = try o.optional("laborBreakdown")
             laborRate = try o.required("laborRate"); materials = try o.required("materials")
             materialMarkup = try o.required("materialMarkup"); jobCosts = try o.optional("jobCosts")
+            pricingInputs = try o.optional("pricingInputs")
             overhead = try o.required("overhead"); margin = try o.required("margin"); notes = try o.required("notes")
             invoiceId = try o.optional("invoiceId"); createdAt = try o.required("createdAt")
             photos = try o.optional("photos"); timeSessions = try o.optional("timeSessions")
@@ -1097,6 +1140,7 @@ public extension Canonical {
             try o.put(laborHours, for: "laborHours"); try o.putOptional(laborBreakdown, for: "laborBreakdown")
             try o.put(laborRate, for: "laborRate"); try o.put(materials, for: "materials")
             try o.put(materialMarkup, for: "materialMarkup"); try o.putOptional(jobCosts, for: "jobCosts")
+            try o.putOptional(pricingInputs, for: "pricingInputs")
             try o.put(overhead, for: "overhead"); try o.put(margin, for: "margin"); try o.put(notes, for: "notes")
             try o.putOptional(invoiceId, for: "invoiceId"); try o.put(createdAt, for: "createdAt")
             try o.putOptional(photos, for: "photos"); try o.putOptional(timeSessions, for: "timeSessions")
@@ -2149,6 +2193,7 @@ public extension Canonical {
         public var materials: [Material]
         public var materialMarkup: Decimal
         public var jobCosts: [JobCost]?
+        public var pricingInputs: PricingInputs?
         public var overhead, margin: Decimal
         public var cadence: RecurrenceCadence
         public var endCondition: RecurrenceEndCondition
@@ -2169,6 +2214,7 @@ public extension Canonical {
             address = try o.required("address"); notes = try o.required("notes"); estimateTotal = try o.required("estimateTotal")
             laborHours = try o.required("laborHours"); laborRate = try o.required("laborRate"); materials = try o.required("materials")
             materialMarkup = try o.required("materialMarkup"); jobCosts = try o.optional("jobCosts")
+            pricingInputs = try o.optional("pricingInputs")
             overhead = try o.required("overhead"); margin = try o.required("margin"); cadence = try o.required("cadence")
             endCondition = try o.required("endCondition"); endCount = try o.optional("endCount"); endDate = try o.optional("endDate")
             occurrenceCount = try o.required("occurrenceCount"); lastGeneratedDate = try o.optional("lastGeneratedDate")
@@ -2181,6 +2227,7 @@ public extension Canonical {
             try o.put(address, for: "address"); try o.put(notes, for: "notes"); try o.put(estimateTotal, for: "estimateTotal")
             try o.put(laborHours, for: "laborHours"); try o.put(laborRate, for: "laborRate"); try o.put(materials, for: "materials")
             try o.put(materialMarkup, for: "materialMarkup"); try o.putOptional(jobCosts, for: "jobCosts")
+            try o.putOptional(pricingInputs, for: "pricingInputs")
             try o.put(overhead, for: "overhead"); try o.put(margin, for: "margin"); try o.put(cadence, for: "cadence")
             try o.put(endCondition, for: "endCondition"); try o.putOptional(endCount, for: "endCount"); try o.putOptional(endDate, for: "endDate")
             try o.put(occurrenceCount, for: "occurrenceCount"); try o.putOptional(lastGeneratedDate, for: "lastGeneratedDate")
@@ -2309,6 +2356,9 @@ public extension Canonical {
         public var laborCostRate: Decimal?
         public var materialMarkup, overheadPercent, marginPercent, minimumJobFee: Decimal
         public var travelFeePerMile, emergencyMultiplier, mileageRate: Decimal
+        /// The owner typed `mileageRate`. Absent with the default 0.70 means
+        /// the IRS rate for each trip's date.
+        public var mileageRateIsCustom: Bool?
         public var taxIncomeRate: Decimal?
         public var vehicleDeductionMethod: VehicleDeductionMethod?
         public var bookingLink: BookingLink?
@@ -2350,7 +2400,8 @@ public extension Canonical {
             materialMarkup = try o.required("materialMarkup"); overheadPercent = try o.required("overheadPercent")
             marginPercent = try o.required("marginPercent"); minimumJobFee = try o.required("minimumJobFee")
             travelFeePerMile = try o.required("travelFeePerMile"); emergencyMultiplier = try o.required("emergencyMultiplier")
-            mileageRate = try o.defaulted("mileageRate", to: Decimal(string: "0.70")!); taxIncomeRate = try o.optional("taxIncomeRate")
+            mileageRate = try o.defaulted("mileageRate", to: Decimal(string: "0.70")!)
+            mileageRateIsCustom = try o.optional("mileageRateIsCustom"); taxIncomeRate = try o.optional("taxIncomeRate")
             vehicleDeductionMethod = try o.optional("vehicleDeductionMethod"); bookingLink = try o.optional("bookingLink")
             pushToken = try o.optional("pushToken"); schedule = try o.optional("schedule")
             invoicePrefix = try o.optional("invoicePrefix"); invoiceStartNumber = try o.optional("invoiceStartNumber")
@@ -2385,7 +2436,8 @@ public extension Canonical {
             try o.put(materialMarkup, for: "materialMarkup"); try o.put(overheadPercent, for: "overheadPercent")
             try o.put(marginPercent, for: "marginPercent"); try o.put(minimumJobFee, for: "minimumJobFee")
             try o.put(travelFeePerMile, for: "travelFeePerMile"); try o.put(emergencyMultiplier, for: "emergencyMultiplier")
-            try o.putDefaulted(mileageRate, for: "mileageRate"); try o.putOptional(taxIncomeRate, for: "taxIncomeRate")
+            try o.putDefaulted(mileageRate, for: "mileageRate")
+            try o.putOptional(mileageRateIsCustom, for: "mileageRateIsCustom"); try o.putOptional(taxIncomeRate, for: "taxIncomeRate")
             try o.putOptional(vehicleDeductionMethod, for: "vehicleDeductionMethod")
             try o.putOptional(bookingLink, for: "bookingLink"); try o.putOptional(pushToken, for: "pushToken")
             try o.putOptional(schedule, for: "schedule"); try o.putOptional(invoicePrefix, for: "invoicePrefix")
@@ -2573,6 +2625,7 @@ public extension Canonical.QuoteTier {
             materials: job.materials,
             materialMarkup: job.materialMarkup,
             jobCosts: job.jobCosts,
+            pricingInputs: job.pricingInputs,
             overhead: job.overhead,
             margin: job.margin,
             estimateTotal: job.estimateTotal
@@ -2590,6 +2643,7 @@ public extension Canonical.Job {
         materials = tier.materials
         materialMarkup = tier.materialMarkup
         jobCosts = tier.jobCosts
+        pricingInputs = tier.pricingInputs
         overhead = tier.overhead
         margin = tier.margin
     }

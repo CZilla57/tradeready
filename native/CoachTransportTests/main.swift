@@ -25,6 +25,8 @@ private final class FakeLoader: NativeCoachHTTPDataLoading, @unchecked Sendable 
     var responseData: Data = Data()
     var status: Int = 200
     var throwsError = false
+    /// Answers 401 to any other bearer token.
+    var acceptedToken: String?
     private(set) var lastRequest: URLRequest?
     private(set) var requestCount = 0
 
@@ -32,6 +34,10 @@ private final class FakeLoader: NativeCoachHTTPDataLoading, @unchecked Sendable 
         lastRequest = request
         requestCount += 1
         if throwsError { throw URLError(.notConnectedToInternet) }
+        if let acceptedToken, request.value(forHTTPHeaderField: "Authorization") != "Bearer \(acceptedToken)" {
+            let refused = HTTPURLResponse(url: request.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"error":"Invalid or expired session."}"#.utf8), refused)
+        }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         return (responseData, response)
     }
@@ -1104,9 +1110,59 @@ Task {
     await testCancellationDuringOnDeviceDoesNotFallBack()
     await testShouldContinueGuardsFallback()
     await testBackendAllowedGuardsFallback()
+    await testBackendClipsLongHistory()
+    await testBackendRenewsExpiredSession()
     group.leave()
 }
 group.wait()
+
+// A reply longer than the server's limit must not fail every later turn.
+private func testBackendClipsLongHistory() async {
+    let loader = FakeLoader()
+    loader.responseData = Data(#"{"text":"ok"}"#.utf8)
+    let transport = NativeCoachTransport(backendBaseURL: URL(string: "https://backend.test")!, loader: loader)
+    let long = String(repeating: "👷🏽a", count: 3_000)
+    let exact = String(repeating: "x", count: 4_000)
+    _ = try? await transport.sendBackend(
+        messages: [.init(role: .assistant, text: long), .init(role: .user, text: exact)],
+        systemPrompt: String(repeating: "s", count: 9_000),
+        sessionBytes: Data(#"{"access_token":"t"}"#.utf8)
+    )
+    let body = jsonBody(loader.lastRequest)
+    let sent = (body?["messages"] as? [[String: Any]])?.compactMap { $0["text"] as? String } ?? []
+    expect(sent.count == 2 && sent[0].utf16.count <= 4_000 && sent[0].utf16.count > 3_990, "a long reply is clipped to the limit")
+    expect(sent.first?.hasSuffix("…") == true && sent.first?.contains("\u{FFFD}") == false, "clipping never splits a character")
+    expectEqual(sent.last, exact, "a message at the limit is sent whole")
+    expect((body?["systemPrompt"] as? String)?.utf16.count == 8_000, "the system prompt fits too")
+}
+
+private func testBackendRenewsExpiredSession() async {
+    let expired = Data(#"{"access_token":"old"}"#.utf8), renewed = Data(#"{"access_token":"new"}"#.utf8)
+    func turn(
+        refresh: (@Sendable () async -> Data?)?, shouldContinue: Bool = true
+    ) async -> (Result<NativeCoachReply, Error>, Int) {
+        let loader = FakeLoader()
+        loader.responseData = Data(#"{"text":"ok"}"#.utf8)
+        loader.acceptedToken = "new"
+        let transport = NativeCoachTransport(backendBaseURL: URL(string: "https://backend.test")!, loader: loader)
+        do {
+            return (.success(try await transport.sendMessage(
+                route: .backend(.unavailable), messages: messages(1), systemPrompt: nil, sessionBytes: expired,
+                refreshSession: refresh, shouldContinue: { shouldContinue }
+            )), loader.requestCount)
+        } catch { return (.failure(error), loader.requestCount) }
+    }
+    let ok = await turn(refresh: { renewed })
+    expect((try? ok.0.get())?.text == "ok" && ok.1 == 2, "an expired sign-in is renewed and the turn sent again")
+    for (label, refresh) in [("failed", { nil }), ("unchanged", { expired })] as [(String, @Sendable () async -> Data?)] {
+        let result = await turn(refresh: refresh)
+        expect((try? result.0.get()) == nil && result.1 == 1, "a \(label) renewal is not retried")
+    }
+    let moved = await turn(refresh: { renewed }, shouldContinue: false)
+    if case .failure(let error) = moved.0 {
+        expect(error is CancellationError && moved.1 == 1, "nothing is sent once the account changed")
+    } else { expect(false, "nothing is sent once the account changed") }
+}
 
 // Spec §6.1 / D3: reply captions name the tier that answered; the backend has none.
 func testReplyCaptions() {

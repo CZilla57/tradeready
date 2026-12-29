@@ -1212,6 +1212,13 @@ private func testDeclarations() {
         ["OutstandingIntent", "How much am I owed in \(app)", "What's outstanding in \(app)", "Outstanding", "banknote"],
     ], "the eight Siri shortcuts carry the §5.2 phrases, titles and symbols")
 
+    // The build trains Siri from this file; without it, or without a phrase,
+    // Siri only knows the exact wording (or, with no file, no language at all).
+    let stringsPath = "native/TradeReadyNative/en.lproj/AppShortcuts.strings"
+    let trained = NSDictionary(contentsOfFile: URL(fileURLWithPath: rootPath).appendingPathComponent(stringsPath).path) as? [String: String] ?? [:]
+    let phrases = Set(shortcuts.flatMap { [$0[1], $0[2]] }.map { $0.replacingOccurrences(of: app, with: "${applicationName}") })
+    expectEqual(Set(trained.keys), phrases, "AppShortcuts.strings lists exactly the spoken phrases")
+
     guard #available(macOS 14.0, iOS 17.0, *) else { return expect(false, "host supports App Intents") }
     expectEqual(TradeReadyShortcuts.appShortcuts.count, 8, "the provider registers eight shortcuts (timers have none)")
 

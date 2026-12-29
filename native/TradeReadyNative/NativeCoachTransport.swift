@@ -304,6 +304,8 @@ struct NativeCoachTransport: Sendable {
     // MARK: Routed send (§2.3, §5.4)
 
     /// Sends one turn along `route` and reports which tier answered.
+    /// `refreshSession` renews an expired sign-in: the backend call is retried
+    /// once with the bytes it returns.
     /// Own-key errors propagate (no fallback). An on-device failure of any
     /// kind except cancellation falls back to the backend with the same
     /// messages and system prompt; backend errors surface as today.
@@ -325,6 +327,7 @@ struct NativeCoachTransport: Sendable {
         messages: [NativeCoachMessage],
         systemPrompt: String?,
         sessionBytes: Data?,
+        refreshSession: (@Sendable () async -> Data?)? = nil,
         shouldContinue: @Sendable () async -> Bool = { true },
         backendAllowed: @Sendable () async -> Bool = { true }
     ) async throws -> NativeCoachReply {
@@ -339,13 +342,16 @@ struct NativeCoachTransport: Sendable {
             }
             return NativeCoachReply(text: text, answeredBy: .ownKey(provider), fallback: nil)
         case .backend:
-            let text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+            let text = try await sendBackend(
+                messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes,
+                refreshSession: refreshSession, shouldContinue: shouldContinue
+            )
             return NativeCoachReply(text: text, answeredBy: .backend, fallback: nil)
         case .onDevice:
             guard let generator = onDevice, generator.isAvailable else {
                 // Routed on-device but the tier vanished (or was never
                 // injected): not a generation failure, so `.other`.
-                return try await backendFallback(.other, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue, backendAllowed: backendAllowed)
+                return try await backendFallback(.other, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, refreshSession: refreshSession, shouldContinue: shouldContinue, backendAllowed: backendAllowed)
             }
             let reason: NativeCoachFallbackReason
             do {
@@ -360,7 +366,7 @@ struct NativeCoachTransport: Sendable {
                 reason = Self.fallbackReason(for: error)
             }
             try Task.checkCancellation()
-            return try await backendFallback(reason, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, shouldContinue: shouldContinue, backendAllowed: backendAllowed)
+            return try await backendFallback(reason, messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes, refreshSession: refreshSession, shouldContinue: shouldContinue, backendAllowed: backendAllowed)
         }
     }
 
@@ -373,6 +379,7 @@ struct NativeCoachTransport: Sendable {
         messages: [NativeCoachMessage],
         systemPrompt: String?,
         sessionBytes: Data?,
+        refreshSession: (@Sendable () async -> Data?)?,
         shouldContinue: @Sendable () async -> Bool,
         backendAllowed: @Sendable () async -> Bool
     ) async throws -> NativeCoachReply {
@@ -380,7 +387,10 @@ struct NativeCoachTransport: Sendable {
         guard await backendAllowed() else { throw NativeCoachTransportError.consentRequired(.tradeReadyAI) }
         let text: String
         do {
-            text = try await sendBackend(messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes)
+            text = try await sendBackend(
+                messages: messages, systemPrompt: systemPrompt, sessionBytes: sessionBytes,
+                refreshSession: refreshSession, shouldContinue: shouldContinue
+            )
         } catch let error as CancellationError {
             throw error
         } catch {
@@ -526,19 +536,43 @@ struct NativeCoachTransport: Sendable {
 
     // MARK: Backend proxy (`sendBackendGroqMessage`)
 
+    /// The server refuses a request with a longer message or system prompt
+    /// (`backend-workers/lib/guards.js`), counted in UTF-16 units.
+    static let backendMaxMessageLength = 4_000
+    static let backendMaxSystemPromptLength = 8_000
+
+    /// One of the coach's own replies can be longer than the server accepts.
+    /// Sent back whole as history, it would fail every later message.
+    static func clipped(_ text: String, to limit: Int) -> String {
+        guard text.utf16.count > limit else { return text }
+        var result = "", length = 0
+        for character in text {
+            length += character.utf16.count
+            guard length < limit else { break }
+            result.append(character)
+        }
+        return result + "…"
+    }
+
     func sendBackend(
         messages: [NativeCoachMessage],
         systemPrompt: String?,
-        sessionBytes: Data?
+        sessionBytes: Data?,
+        refreshSession: (@Sendable () async -> Data?)? = nil,
+        shouldContinue: @Sendable () async -> Bool = { true }
     ) async throws -> String {
         guard let base = backendBaseURL else { throw NativeCoachTransportError.backendNotConfigured }
         guard let token = Self.accessToken(sessionBytes) else { throw NativeCoachTransportError.signInRequired }
 
         let recent = Array(messages.suffix(Self.maxHistory))
         var body: [String: Any] = [
-            "messages": recent.map { ["role": $0.role.rawValue, "text": $0.text] },
+            "messages": recent.map {
+                ["role": $0.role.rawValue, "text": Self.clipped($0.text, to: Self.backendMaxMessageLength)]
+            },
         ]
-        if let systemPrompt { body["systemPrompt"] = systemPrompt }
+        if let systemPrompt {
+            body["systemPrompt"] = Self.clipped(systemPrompt, to: Self.backendMaxSystemPromptLength)
+        }
 
         var request = URLRequest(url: base.appending(path: Self.backendPath))
         request.httpMethod = "POST"
@@ -546,7 +580,13 @@ struct NativeCoachTransport: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 
-        let (data, response) = try await load(request)
+        var (data, response) = try await load(request)
+        if (response as? HTTPURLResponse)?.statusCode == 401, let refreshSession,
+           let renewed = Self.accessToken(await refreshSession()), renewed != token {
+            guard await shouldContinue() else { throw CancellationError() }
+            request.setValue("Bearer \(renewed)", forHTTPHeaderField: "Authorization")
+            (data, response) = try await load(request)
+        }
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         let ok = (response as? HTTPURLResponse).map { (200..<300).contains($0.statusCode) } ?? false
         let errorValue = json?["error"]

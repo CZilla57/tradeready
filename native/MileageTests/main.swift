@@ -78,19 +78,19 @@ private func testMileageSummary() {
         trip(date: "2026-06-01", miles: "30"),
         trip(date: "2025-12-31", miles: "99"),
     ]
-    let summary = NativeMileage.summary(trips: trips, start: start, end: end, rate: decimal("0.70"))
+    let summary = NativeMileage.summary(trips: trips, start: start, end: end, rate: .custom(decimal("0.70")))
     expectEqual(summary.tripCount, 2, "out-of-range trip excluded")
     expectEqual(summary.totalMiles, decimal("50"), "in-range miles summed")
     expectEqual(summary.deduction, decimal("35"), "deduction = miles * rate")
 
-    let empty = NativeMileage.summary(trips: [], start: start, end: end, rate: decimal("0.70"))
+    let empty = NativeMileage.summary(trips: [], start: start, end: end, rate: .custom(decimal("0.70")))
     expectEqual(empty.tripCount, 0, "empty window trip count")
     expectEqual(empty.totalMiles, 0, "empty window miles")
     expectEqual(empty.deduction, 0, "empty window deduction")
 
     // Rounding: 12.34 + 5.66 = 18.00 exactly at 0.1 precision; 0.05 rounds up.
     let rounding = NativeMileage.summary(
-        trips: [trip(date: "2026-04-01", miles: "0.05")], start: start, end: end, rate: decimal("0.70")
+        trips: [trip(date: "2026-04-01", miles: "0.05")], start: start, end: end, rate: .custom(decimal("0.70"))
     )
     expectEqual(rounding.totalMiles, decimal("0.1"), "total miles rounded to 0.1")
     expectEqual(rounding.deduction, decimal("0.07"), "deduction rounded to cents")
@@ -99,7 +99,7 @@ private func testMileageSummary() {
 // MARK: - rate resolution
 
 private func testRateResolution() {
-    expectEqual(NativeMileage.effectiveRate(nil), decimal("0.70"), "nil settings use the default rate")
+    expectEqual(NativeMileage.effectiveRate(nil), .irs, "nil settings use the IRS rate")
 
     let settings = try! JSONDecoder().decode(Canonical.Settings.self, from: Data("""
     {"businessName":"B","contactName":"","phone":"","email":"","address":"","trade":"Plumbing",
@@ -107,14 +107,26 @@ private func testRateResolution() {
      "travelFeePerMile":0,"emergencyMultiplier":1.5,"paymentNotes":"","provider":"stripe","rules":[],
      "mileageRate":0.67}
     """.utf8))
-    expectEqual(NativeMileage.effectiveRate(settings), decimal("0.67"), "user override wins")
+    expectEqual(NativeMileage.effectiveRate(settings), .custom(decimal("0.67")), "user override wins")
 
     let noRate = try! JSONDecoder().decode(Canonical.Settings.self, from: Data("""
     {"businessName":"B","contactName":"","phone":"","email":"","address":"","trade":"Plumbing",
      "laborRate":85,"materialMarkup":20,"overheadPercent":15,"marginPercent":20,"minimumJobFee":75,
      "travelFeePerMile":0,"emergencyMultiplier":1.5,"paymentNotes":"","provider":"stripe","rules":[]}
     """.utf8))
-    expectEqual(NativeMileage.effectiveRate(noRate), decimal("0.70"), "absent mileageRate defaults to 0.70")
+    expectEqual(NativeMileage.effectiveRate(noRate), .irs, "absent mileageRate uses the IRS rate")
+    var typed = noRate
+    typed.mileageRateIsCustom = true
+    expectEqual(NativeMileage.effectiveRate(typed), .custom(decimal("0.70")), "a typed 0.70 stays the owner's own")
+
+    // A window that crosses the July 2026 change.
+    let start = NativeCashBasis.localDate(year: 2026, month: 0, day: 1)
+    let end = NativeCashBasis.localDate(year: 2026, month: 11, day: 31)
+    let june = trip(date: "2026-06-30", miles: "100"), july = trip(date: "2026-07-01", miles: "100")
+    expectEqual(NativeMileage.summary(trips: [june, july], start: start, end: end, rate: .irs).deduction,
+                decimal("148.5"), "each trip uses the rate on its date")
+    expectEqual(NativeMileage.rateText(.irs, trips: [june, july], start: start, end: end), "IRS rates", "mixed rates")
+    expectEqual(NativeMileage.rateText(.irs, trips: [june], start: start, end: end), "$0.725/mi", "one rate, three decimals")
 }
 
 // MARK: - editor validation (AddTripScreen)

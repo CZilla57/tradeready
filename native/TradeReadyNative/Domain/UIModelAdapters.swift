@@ -59,11 +59,15 @@ struct NativeJobPricingDraft: Identifiable {
     var emergencyMultiplier: Decimal
     var minimumJobFee: Decimal
     var taxPercent: Decimal = 0
+    /// The total this save would replace; nil when the job's total is not this
+    /// calculator's alone (accepted add-ons are added on top of it).
+    let savedTotal: Decimal?
 
     var id: String { jobID }
 
     init(job: Canonical.Job, settings: Canonical.Settings?) {
         jobID = job.id
+        savedTotal = job.quoteOptions?.acceptance == nil ? job.estimateTotal : nil
         laborHours = job.laborHours
         laborBreakdown = job.laborBreakdown
         laborRate = job.laborRate == 0 ? (settings?.laborRate ?? 85) : job.laborRate
@@ -80,6 +84,7 @@ struct NativeJobPricingDraft: Identifiable {
         travelFeePerMile = settings?.travelFeePerMile ?? 0
         emergencyMultiplier = settings?.emergencyMultiplier ?? Decimal(string: "1.5")!
         minimumJobFee = settings?.minimumJobFee ?? 75
+        restore(job.pricingInputs)
     }
 
     /// Phase 25: a calculator draft for one good/better/best tier of `job`.
@@ -87,6 +92,7 @@ struct NativeJobPricingDraft: Identifiable {
     /// `jobID` stays the job's so the save can verify its target.
     init(job: Canonical.Job, tier: Canonical.QuoteTier, settings: Canonical.Settings?) {
         jobID = job.id
+        savedTotal = tier.estimateTotal
         laborHours = tier.laborHours
         laborBreakdown = tier.laborBreakdown
         laborRate = tier.laborRate == 0 ? (settings?.laborRate ?? 85) : tier.laborRate
@@ -98,6 +104,39 @@ struct NativeJobPricingDraft: Identifiable {
         travelFeePerMile = settings?.travelFeePerMile ?? 0
         emergencyMultiplier = settings?.emergencyMultiplier ?? Decimal(string: "1.5")!
         minimumJobFee = settings?.minimumJobFee ?? 75
+        restore(tier.pricingInputs)
+    }
+
+    /// The saved price's own inputs win over today's Settings, so saving again
+    /// without a change never moves the price.
+    private mutating func restore(_ saved: Canonical.PricingInputs?) {
+        guard let saved else { return }
+        travelMiles = saved.travelMiles ?? travelMiles
+        travelFeePerMile = saved.travelFeePerMile ?? travelFeePerMile
+        isEmergency = saved.isEmergency ?? isEmergency
+        emergencyMultiplier = saved.emergencyMultiplier ?? emergencyMultiplier
+        minimumJobFee = saved.minimumJobFee ?? minimumJobFee
+        taxPercent = saved.taxPercent ?? taxPercent
+    }
+
+    /// What `restore` reads back, keeping `current`'s unknown fields.
+    func savedInputs(replacing current: Canonical.PricingInputs?) -> Canonical.PricingInputs {
+        Canonical.PricingInputs(
+            travelMiles: travelMiles,
+            travelFeePerMile: travelFeePerMile,
+            isEmergency: isEmergency,
+            emergencyMultiplier: emergencyMultiplier,
+            minimumJobFee: minimumJobFee,
+            taxPercent: taxPercent,
+            preservation: current?.preservation ?? .init()
+        )
+    }
+
+    /// The saved total when saving a price of `newTotal` would change it. A
+    /// total typed in by hand never matches the calculator's own.
+    func totalReplaced(by newTotal: Decimal) -> Decimal? {
+        guard let savedTotal, savedTotal > 0, savedTotal != newTotal else { return nil }
+        return savedTotal
     }
 
     var input: PricingInput {
@@ -128,6 +167,28 @@ struct NativeJobPricingDraft: Identifiable {
             minimumJobFee: minimumJobFee,
             taxPercent: taxPercent
         )
+    }
+}
+
+extension BusinessSettings {
+    private static let unsetMileageRate = 0.70
+
+    /// Same rule as `NativeMileage.effectiveRate`. Turning it off starts the
+    /// owner's own rate from today's IRS rate.
+    var usesIRSMileageRate: Bool {
+        get { !mileageRateIsCustom && mileageRate == Self.unsetMileageRate }
+        set {
+            guard newValue != usesIRSMileageRate else { return }
+            mileageRateIsCustom = !newValue
+            mileageRate = newValue
+                ? Self.unsetMileageRate
+                : NSDecimalNumber(decimal: BusinessMileageRate.irs.rate(on: Self.today)).doubleValue
+        }
+    }
+
+    static var today: String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: Date())
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 }
 
@@ -286,6 +347,7 @@ enum CanonicalUIAdapters {
             fields[RecurrenceRules.anchorDayKey] = .number(Decimal(anchor))
         }
         if let costs = job.jobCosts { fields["jobCosts"] = try json(costs) }
+        if let inputs = job.pricingInputs { fields["pricingInputs"] = try json(inputs) }
         // Phase 21: occurrences of the rule are at the source job's property.
         if let propertyId = job.propertyId { fields["propertyId"] = .string(propertyId) }
         if let endCount { fields["endCount"] = .number(Decimal(endCount)) }
@@ -330,6 +392,10 @@ enum CanonicalUIAdapters {
             "createdAt": .string(timestamp(createdAt))
         ]
         if let propertyId = source.propertyId { fields["propertyId"] = .string(propertyId) }
+        // The copied total includes these, so saving the copy's pricing without
+        // them would quietly lower it.
+        if let costs = source.jobCosts { fields["jobCosts"] = try json(costs) }
+        if let inputs = source.pricingInputs { fields["pricingInputs"] = try json(inputs) }
         var canonical: Canonical.Job = try decode(fields)
         if let sourceOptions = source.quoteOptions {
             let options = Canonical.QuoteOptions(
@@ -792,6 +858,7 @@ enum CanonicalUIAdapters {
         result.materials = pricing.materials
         result.materialMarkup = pricing.materialMarkup
         result.jobCosts = pricing.jobCosts.isEmpty ? nil : pricing.jobCosts
+        result.pricingInputs = pricing.savedInputs(replacing: baseline.pricingInputs)
         result.overhead = pricing.overheadPercent
         result.margin = pricing.marginPercent
         result.estimateTotal = total
@@ -861,6 +928,7 @@ enum CanonicalUIAdapters {
         tier.materials = pricing.materials
         tier.materialMarkup = pricing.materialMarkup
         tier.jobCosts = pricing.jobCosts.isEmpty ? nil : pricing.jobCosts
+        tier.pricingInputs = pricing.savedInputs(replacing: tier.pricingInputs)
         tier.overhead = pricing.overheadPercent
         tier.margin = pricing.marginPercent
         tier.estimateTotal = total
@@ -947,6 +1015,7 @@ enum CanonicalUIAdapters {
             "marginPercent": number(value.marginPercent), "minimumJobFee": number(value.minimumJobFee),
             "travelFeePerMile": .number(0), "emergencyMultiplier": number(value.emergencyMultiplier),
             "mileageRate": number(value.mileageRate),
+            "mileageRateIsCustom": .bool(value.mileageRateIsCustom),
             "schedule": .object([
                 "workDays": .array(value.workDays.sorted().map { .number(Decimal($0)) }),
                 "workDayStart": .string(hour(value.workDayStart)), "workDayEnd": .string(hour(value.workDayEnd)),
@@ -1147,6 +1216,7 @@ enum CanonicalUIAdapters {
         updateNumber(&fields, "minimumJobFee", edit.value.minimumJobFee, original.minimumJobFee)
         updateNumber(&fields, "emergencyMultiplier", edit.value.emergencyMultiplier, original.emergencyMultiplier)
         updateNumber(&fields, "mileageRate", edit.value.mileageRate, original.mileageRate)
+        updateBool(&fields, "mileageRateIsCustom", edit.value.mileageRateIsCustom, original.mileageRateIsCustom)
         updateNumber(&fields, "laborCostRate", edit.value.ownerLaborCostRate, original.ownerLaborCostRate)
         // Tax set-aside settings (task 9.08). Absent stays absent: an unset rate
         // or vehicle election removes the key rather than writing a null.
@@ -1271,7 +1341,8 @@ enum CanonicalUIAdapters {
         result.laborRate = double(value.laborRate); result.materialMarkup = double(value.materialMarkup)
         result.overheadPercent = double(value.overheadPercent); result.marginPercent = double(value.marginPercent)
         result.minimumJobFee = double(value.minimumJobFee); result.emergencyMultiplier = double(value.emergencyMultiplier)
-        result.mileageRate = double(value.mileageRate); result.ownerLaborCostRate = double(value.laborCostRate ?? 0)
+        result.mileageRate = double(value.mileageRate)
+        result.mileageRateIsCustom = value.mileageRateIsCustom ?? false; result.ownerLaborCostRate = double(value.laborCostRate ?? 0)
         // Tax set-aside settings: absent stays absent (never coerced to 0/"").
         result.taxIncomeRate = value.taxIncomeRate.map(double)
         result.vehicleDeductionMethod = value.vehicleDeductionMethod

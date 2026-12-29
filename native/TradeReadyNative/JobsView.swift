@@ -224,6 +224,7 @@ struct JobDetailView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     let jobID: String
+    @State private var scheduling = false
     @State private var editing = false
     @State private var duplicateDraft: NativeJobDuplicateDraft?
     @State private var pricingDraft: NativeJobPricingDraft?
@@ -235,6 +236,9 @@ struct JobDetailView: View {
     @State private var showingRecurringJobs = false
     @State private var showingQuoteOptions = false
     @State private var showingQuoteOwnerChoice = false
+    @State private var bookingToDecline: Canonical.BookingRequest?
+    @State private var isDecliningBooking = false
+    @State private var bookingNotice: AppStore.BookingRescheduleNotice?
     // Phase 32 (spec 2026-10-03 §6.5): extend / change the valid-until date.
     @State private var showingValidityEditor = false
     @State private var pendingExtension: NativeEstimateExtensionResult?
@@ -273,6 +277,7 @@ struct JobDetailView: View {
                     }
                 }
                 .sheet(isPresented: $editing) { JobEditor(job: job) }
+                .sheet(isPresented: $scheduling) { JobEditor(job: job, startsScheduled: true) }
                 .sheet(isPresented: $showingRecurringJobs) { NativeRecurringJobsView() }
                 .sheet(item: $duplicateDraft) { JobEditor(duplicateDraft: $0) }
                 .sheet(item: $pricingDraft) { NativePricingCalculatorView(draft: $0) }
@@ -295,6 +300,27 @@ struct JobDetailView: View {
                 } message: {
                     Text("The declined estimate and customer response will be preserved in history. Its old approval link will stop working, then you can edit pricing and create a new link.")
                 }
+                .confirmationDialog(
+                    "Decline this booking?",
+                    isPresented: Binding(get: { bookingToDecline != nil }, set: { if !$0 { bookingToDecline = nil } }),
+                    titleVisibility: .visible,
+                    presenting: bookingToDecline
+                ) { request in
+                    Button("Decline booking", role: .destructive) { declineBooking(request, jobID: job.id) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { request in
+                    Text((request.email.isEmpty
+                        ? "This booking has no email address, so let the customer know yourself."
+                        : "We’ll email the customer that you can’t take it.")
+                        + " The time opens up again and this job is archived.")
+                }
+                .alert(
+                    bookingNotice?.title ?? "",
+                    isPresented: Binding(get: { bookingNotice != nil }, set: { if !$0 { bookingNotice = nil } }),
+                    presenting: bookingNotice
+                ) { _ in
+                    Button("OK", role: .cancel) {}
+                } message: { Text($0.message) }
                 .alert("Couldn’t begin revision", isPresented: revisionErrorIsPresented) {
                     Button("OK", role: .cancel) { revisionErrorMessage = nil }
                 } message: {
@@ -351,6 +377,21 @@ struct JobDetailView: View {
         }
     }
 
+    /// Declines on the server first; only then is the job archived, so a
+    /// failed decline leaves the job and its time as they were.
+    private func declineBooking(_ request: Canonical.BookingRequest, jobID: String) {
+        guard !isDecliningBooking else { return }
+        isDecliningBooking = true
+        Task {
+            let outcome = await store.declineBookingRequest(requestID: request.id)
+            isDecliningBooking = false
+            bookingNotice = outcome.declineNotice(actionLabel: "Decline booking")
+            if case .applied = outcome, store.setJobArchived(id: jobID, archived: true), bookingNotice == nil {
+                dismiss()
+            }
+        }
+    }
+
     @ViewBuilder
     private func detailSections(_ job: Job) -> some View {
         Section {
@@ -364,6 +405,21 @@ struct JobDetailView: View {
                 if let customer { ContactButtons(phone: customer.phone, email: customer.email) }
             }
             .padding(.vertical, 5)
+        }
+        if let booking = store.declinableBooking(jobID: job.id) {
+            Section {
+                Button(role: .destructive) { bookingToDecline = booking } label: {
+                    HStack {
+                        Label("Decline booking", systemImage: "calendar.badge.minus").nativeDestructiveText()
+                        if isDecliningBooking { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(isDecliningBooking)
+            } header: {
+                Text("Online booking")
+            } footer: {
+                Text("The customer booked this time online. If you can’t take it, decline it here.")
+            }
         }
         if let rule = store.recurringRule(forJobID: job.id) {
             Section("Recurring job") {
@@ -499,7 +555,7 @@ struct JobDetailView: View {
                 }
             case .approved:
                 Button("Schedule this job", systemImage: "calendar.badge.plus") {
-                    editing = true
+                    scheduling = true
                 }
                 depositAction(job)
             case .scheduled:
@@ -909,7 +965,14 @@ struct JobEditor: View {
         return state.jobTotal
     }
 
-    init(job: Job, isNewRecord: Bool = false) {
+    /// `startsScheduled`: opened to schedule, so an unscheduled job already
+    /// has "Scheduled" on, with the same start and end the switch would give.
+    init(job: Job, isNewRecord: Bool = false, startsScheduled: Bool = false) {
+        var job = job
+        if startsScheduled, job.scheduledAt == nil {
+            job.scheduledAt = .now
+            job.scheduledEnd = Date.now.addingTimeInterval(3600)
+        }
         _job = State(initialValue: job)
         _isScheduled = State(initialValue: job.scheduledAt != nil)
         self.isNewRecord = isNewRecord

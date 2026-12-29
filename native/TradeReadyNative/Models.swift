@@ -388,6 +388,7 @@ struct BusinessSettings: Codable, Hashable {
     var minimumJobFee = 75.0
     var emergencyMultiplier = 1.5
     var mileageRate = 0.70
+    var mileageRateIsCustom = false
     var ownerLaborCostRate = 0.0
     /// Optional effective income-tax percentage. `nil` means "unset" and must
     /// never be coerced to a value (an explicitly cleared field is a separate
@@ -459,6 +460,7 @@ struct BusinessSettings: Codable, Hashable {
         minimumJobFee = try c.decodeIfPresent(Double.self, forKey: .minimumJobFee) ?? minimumJobFee
         emergencyMultiplier = try c.decodeIfPresent(Double.self, forKey: .emergencyMultiplier) ?? emergencyMultiplier
         mileageRate = try c.decodeIfPresent(Double.self, forKey: .mileageRate) ?? mileageRate
+        mileageRateIsCustom = try c.decodeIfPresent(Bool.self, forKey: .mileageRateIsCustom) ?? mileageRateIsCustom
         ownerLaborCostRate = try c.decodeIfPresent(Double.self, forKey: .ownerLaborCostRate) ?? ownerLaborCostRate
         taxIncomeRate = try c.decodeIfPresent(Double.self, forKey: .taxIncomeRate)
         vehicleDeductionMethod = try c.decodeIfPresent(String.self, forKey: .vehicleDeductionMethod)

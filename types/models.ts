@@ -255,6 +255,15 @@ export interface ChangeOrder {
   cancelledAt?: DateString;
 }
 
+export interface PricingInputs {
+  travelMiles?: number;
+  travelFeePerMile?: number;
+  isEmergency?: boolean;
+  emergencyMultiplier?: number;
+  minimumJobFee?: number;
+  taxPercent?: number;
+}
+
 export interface Job {
   id: string;
   /**
@@ -286,6 +295,12 @@ export interface Job {
    * residual overhead line so the parts always sum to estimateTotal.
    */
   jobCosts?: JobCost[];
+  /**
+   * The calculator inputs behind the saved price that have no field of their
+   * own (emergency rate, travel, minimum fee, tax). Written by the native app;
+   * re-pricing must start from them or the total quietly drops.
+   */
+  pricingInputs?: PricingInputs;
   /**
    * NOTE: jobs persist `overhead`/`margin`, but pricingEngine.calculateEstimate
    * expects `overheadPercent`/`marginPercent`. Reconcile in roadmap #3 so the
@@ -793,6 +808,12 @@ export interface RecurringJob {
   materialMarkup: number;
   /** Direct-cost lines copied onto each generated occurrence (Phase 2). Additive-optional. */
   jobCosts?: JobCost[];
+  /**
+   * The calculator inputs behind the saved price that have no field of their
+   * own (emergency rate, travel, minimum fee, tax). Written by the native app;
+   * re-pricing must start from them or the total quietly drops.
+   */
+  pricingInputs?: PricingInputs;
   overhead: number;
   margin: number;
   cadence: RecurrenceCadence;

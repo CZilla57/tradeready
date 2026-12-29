@@ -15,7 +15,8 @@ struct NativeTaxBreakdown: Equatable {
     var deadlineText: String
     /// "Sep 15" line: "<range> · set aside by <deadline>".
     var periodSummaryText: String
-    /// "<amount> for the year so far"
+    /// "<amount> for the year so far", or "<amount> for all of 2026" while
+    /// last year's final payment is still due.
     var yearToDateText: String
     var needsVehicleChoice: Bool
     var incomeRateSet: Bool
@@ -61,7 +62,7 @@ enum NativeTaxBreakdownCopy {
     static let standardMileageLabel = "Standard mileage"
     static let actualFuelLabel = "Actual fuel costs"
 
-    /// The vehicle help line; `mileageRateText` is `formatMoney(mileageRate)`.
+    /// The vehicle help line; `mileageRateText` is today's rate, "$0.765".
     static func vehicleHelp(mileageRateText: String) -> String {
         "The IRS allows standard mileage (\(mileageRateText)/mi from your trip log) OR actual costs "
             + "(your fuel expenses) — never both. Until you choose, the estimate deducts neither, which "
@@ -69,9 +70,9 @@ enum NativeTaxBreakdownCopy {
     }
 
     /// "Mileage from your trip log (N trips this year)."
-    static func mileageDisclosure(tripCount: Int) -> String {
+    static func mileageDisclosure(tripCount: Int, priorYear: Int? = nil) -> String {
         let noun = tripCount == 1 ? "trip" : "trips"
-        return "Mileage from your trip log (\(tripCount) \(noun) this year)."
+        return "Mileage from your trip log (\(tripCount) \(noun) \(priorYear.map { "in \($0)" } ?? "this year"))."
     }
 }
 
@@ -85,13 +86,15 @@ extension NativeTaxBreakdown {
         let rangeText = periodRange(summary.period, calendar: calendar)
         let deadline = deadlineText(summary.period, calendar: calendar)
         let incomeRateSet = values.taxIncomeRate != nil
+        let priorYear = summary.isPriorYear ? summary.period.year : nil
         return NativeTaxBreakdown(
             currentReserve: summary.current.reserve,
             yearToDateReserve: summary.yearToDate.reserve,
             periodRangeText: rangeText,
             deadlineText: deadline,
             periodSummaryText: "\(rangeText) · set aside by \(deadline)",
-            yearToDateText: money(summary.yearToDate.reserve) + " for the year so far",
+            yearToDateText: money(summary.yearToDate.reserve)
+                + (priorYear.map { " for all of \($0)" } ?? " for the year so far"),
             needsVehicleChoice: summary.needsVehicleChoice,
             incomeRateSet: incomeRateSet,
             ratesKnown: summary.current.ratesKnown,
@@ -99,7 +102,9 @@ extension NativeTaxBreakdown {
             vehiclePrompt: summary.needsVehicleChoice ? NativeTaxBreakdownCopy.vehiclePrompt : nil,
             incomeRatePrompt: incomeRateSet ? nil : NativeTaxBreakdownCopy.incomeRatePrompt,
             staleRatesNote: summary.current.ratesKnown ? nil : NativeTaxBreakdownCopy.staleRatesNote,
-            mileageDisclosure: NativeTaxBreakdownCopy.mileageDisclosure(tripCount: summary.yearToDateTripCount),
+            mileageDisclosure: NativeTaxBreakdownCopy.mileageDisclosure(
+                tripCount: summary.yearToDateTripCount, priorYear: priorYear
+            ),
             disclaimer: NativeTaxBreakdownCopy.disclaimer
         )
     }

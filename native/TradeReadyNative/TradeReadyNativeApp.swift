@@ -140,6 +140,7 @@ struct TradeReadyNativeApp: App {
                 .environmentObject(followUpNotifications)
                 .modifier(NativeAppRatingPromptPresenter(coordinator: ratingPrompts))
                 .tint(.tradeReady)
+                .nativeSelectsNumbersOnFocus()
                 .preferredColorScheme(store.settings.appearance.colorScheme)
                 // Task 11.12: the root view's first appearance ends the Launch
                 // signpost; later appearances are no-ops.

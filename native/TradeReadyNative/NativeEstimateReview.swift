@@ -6,6 +6,13 @@ private struct NativeEstimatePDFExport: Identifiable {
     var id: String { url.path }
 }
 
+/// The exact message handed to Mail or Messages, fixed when the owner taps
+/// Continue.
+private struct NativeEstimateComposer: Identifiable {
+    let id = UUID()
+    let draft: NativeAppointmentMessageDraft
+}
+
 private struct NativeEstimateDeliveryNotice: Identifiable {
     let id = UUID()
     let title: String
@@ -24,7 +31,8 @@ struct NativeEstimateReviewView: View {
     @State private var emailSubject: String
     @State private var emailBody: String
     @State private var textBody: String
-    @State private var showingComposer = false
+    @State private var composer: NativeEstimateComposer?
+    @State private var attachPDF = true
     @State private var showingUnavailable = false
     @State private var approvalLink: URL?
     @State private var isCreatingLink = false
@@ -132,12 +140,24 @@ struct NativeEstimateReviewView: View {
         return "The customer’s approval link still shows \(shown). Update the approval link so it matches."
     }
 
-    private var composerDraft: NativeAppointmentMessageDraft {
-        .init(
+    /// The message as it opens in Mail or Messages. An email carries the
+    /// estimate PDF unless the owner turned it off.
+    private func composerDraft() throws -> NativeAppointmentMessageDraft {
+        var attachments: [NativeMessageAttachment] = []
+        if channel == .email, attachPDF {
+            let document = NativeEstimatePDFDocument(review: draft)
+            attachments = [NativeMessageAttachment(
+                data: try NativeEstimatePDFRenderer.data(for: document, logoReference: draft.businessLogoReference),
+                mimeType: "application/pdf",
+                fileName: document.filename
+            )]
+        }
+        return .init(
             channel: channel == .email ? .email : .sms,
             recipient: recipient,
             subject: channel == .email ? emailSubject : nil,
-            body: visibleBody
+            body: visibleBody,
+            attachments: attachments
         )
     }
 
@@ -186,6 +206,7 @@ struct NativeEstimateReviewView: View {
                     }
                     if channel == .email {
                         TextField("Subject", text: $emailSubject)
+                        Toggle("Attach estimate PDF", isOn: $attachPDF)
                     }
                     TextEditor(text: visibleBodyBinding)
                         .frame(minHeight: 180)
@@ -235,10 +256,15 @@ struct NativeEstimateReviewView: View {
                         }
                     }
                     Button {
-                        if NativeMessageComposer.canPresent(composerDraft.channel) {
-                            showingComposer = true
-                        } else {
+                        guard NativeMessageComposer.canPresent(channel == .email ? .email : .sms) else {
                             showingUnavailable = true
+                            return
+                        }
+                        do {
+                            composer = NativeEstimateComposer(draft: try composerDraft())
+                        } catch {
+                            pdfErrorMessage = "The estimate PDF could not be attached. "
+                                + "Turn off “Attach estimate PDF” to send the email without it."
                         }
                     } label: {
                         Label(
@@ -285,9 +311,9 @@ struct NativeEstimateReviewView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
             }
-            .sheet(isPresented: $showingComposer) {
+            .sheet(item: $composer) { composer in
                 NativeMessageComposer(
-                    draft: composerDraft,
+                    draft: composer.draft,
                     onFinish: handleComposerOutcome
                 )
                 .ignoresSafeArea()
@@ -537,7 +563,7 @@ struct NativeEstimateReviewView: View {
     }
 
     private func handleComposerOutcome(_ outcome: NativeMessageComposeOutcome) {
-        showingComposer = false
+        composer = nil
         switch NativeEstimateDeliveryPolicy.resolution(for: outcome) {
         case .recordDelivery:
             switch store.recordEstimateDelivery(for: draft) {

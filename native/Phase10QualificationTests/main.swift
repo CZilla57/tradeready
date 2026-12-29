@@ -190,11 +190,11 @@ private func testBusinessSnapshotSeam() {
     let taxValues = NativeTaxSettingsValues(taxIncomeRate: 25, vehicleDeductionMethod: .mileage)
     let taxBlock1 = NativeBusinessSnapshotEngine.buildTaxBlock(
         invoices: [taxInvoice], expenses: [], trips: [],
-        values: taxValues, mileageRate: Decimal(string: "0.7")!, now: now
+        values: taxValues, mileageRate: .custom(Decimal(string: "0.7")!), now: now
     )
     let taxBlock2 = NativeBusinessSnapshotEngine.buildTaxBlock(
         invoices: [taxInvoice], expenses: [], trips: [],
-        values: taxValues, mileageRate: Decimal(string: "0.7")!, now: now
+        values: taxValues, mileageRate: .custom(Decimal(string: "0.7")!), now: now
     )
     expectEqual(taxBlock1, taxBlock2, "the same fixture builds an identical tax block twice (determinism)")
     expect(taxBlock1.periodReserve > 0, "the fixture's paid invoice produces a positive period reserve")

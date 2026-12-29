@@ -107,18 +107,18 @@ private func testSummaryCard() {
         trip(#"{"id":"a","date":"2026-03-02","miles":5}"#),
         trip(#"{"id":"b","date":"2026-03-20","miles":7.4}"#),
     ]
-    let card = NativeMileageLog.summaryCard(trips: twoTrips, start: year.start, end: year.end, rate: decimal("0.7"))
+    let card = NativeMileageLog.summaryCard(trips: twoTrips, start: year.start, end: year.end, rate: .custom(decimal("0.7")))
     expectEqual(card.label, "Estimated deduction", "card label")
     expectEqual(card.deductionText, "$8.68", "deduction is miles × rate to the cent")
     expectEqual(card.subtitle, "12.4 mi · 2 trips · $0.70/mi", "summary subtitle")
 
     let one = NativeMileageLog.summaryCard(
         trips: [trip(#"{"id":"a","date":"2026-03-02","miles":1}"#)],
-        start: year.start, end: year.end, rate: decimal("0.7")
+        start: year.start, end: year.end, rate: .custom(decimal("0.7"))
     )
     expectEqual(one.subtitle, "1.0 mi · 1 trip · $0.70/mi", "a single trip is singular")
 
-    let none = NativeMileageLog.summaryCard(trips: [], start: year.start, end: year.end, rate: decimal("0.7"))
+    let none = NativeMileageLog.summaryCard(trips: [], start: year.start, end: year.end, rate: .custom(decimal("0.7")))
     expectEqual(none.subtitle, "0.0 mi · 0 trips · $0.70/mi", "an empty window reports zeroes at the current rate")
     expectEqual(none.deductionText, "$0.00", "an empty window deducts nothing")
 }

@@ -294,6 +294,7 @@ enum NativeQuoteOptions {
             materials: source.materials,
             materialMarkup: source.materialMarkup,
             jobCosts: source.jobCosts,
+            pricingInputs: source.pricingInputs,
             overhead: source.overhead,
             margin: source.margin,
             estimateTotal: source.estimateTotal

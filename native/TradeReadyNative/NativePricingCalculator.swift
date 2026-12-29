@@ -36,6 +36,13 @@ struct NativePricingCalculatorView: View {
                     LabeledContent("Low", value: money(range.low))
                     LabeledContent("High", value: money(range.high))
                     LabeledContent("Break-even", value: money(PricingEngine.breakEvenPrice(draft.input)))
+                    if let current = draft.totalReplaced(by: range.recommended) {
+                        Label(
+                            "The saved price is \(money(current)). Saving changes it to \(money(range.recommended)).",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.footnote).foregroundStyle(Color.tradeWarningText)
+                    }
                     if breakdown.hitMinimum {
                         Label("Minimum job fee applied", systemImage: "info.circle")
                             .font(.footnote).foregroundStyle(.secondary)

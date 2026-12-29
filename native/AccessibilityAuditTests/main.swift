@@ -1052,7 +1052,8 @@ let keyboardDoneBarCoverage: [String: String] = [
     "NativeInvoiceOutreachView": "NativeInvoiceOutreachView",
     "NativeOnMyWayReviewView": "NativeOnMyWayReviewView",
     "NativeAppointmentConfirmationReviewView": "NativeAppointmentConfirmationReviewView",
-    "NativeMileageLogView": "NativeMileageLogView",
+    // Also shown on Settings › Pricing Defaults, whose SettingsPage has the bar.
+    "NativeMileageRateRows": "NativeMileageLogView",
     "NativePricebookEntryView": "NativePricebookEntryView",
     "NativePricingCalculatorView": "NativePricingCalculatorView",
     "NativeQuoteTierTextFields": "NativeQuoteOptionsView",
@@ -1724,7 +1725,8 @@ func testSemanticColors(root: URL, sources: [SourceFile]) {
     // 26: "Remove data from this device" on the account-mismatch gate.
     // 27: Settings › AI Assistant "Remove all keys" (coach spec 2026-10-16 §3.5).
     // 28: Settings › AI Assistant AI DATA SHARING "Withdraw" row button (consent spec §4.4).
-    expectEqual(inRowDestructive, 28, "in-row destructive buttons audited")
+    // 29: "Decline booking" on the job behind an online booking.
+    expectEqual(inRowDestructive, 29, "in-row destructive buttons audited")
     if let views = file(sources, "NativeAccessibilityViews.swift") {
         let raw = String(views.raw)
         expect(raw.contains("func nativeDestructiveText() -> some View {\n        modifier(NativeDestructiveText())"),

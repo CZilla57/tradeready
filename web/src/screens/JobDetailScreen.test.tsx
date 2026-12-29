@@ -210,6 +210,29 @@ describe('JobDetailScreen — estimate/pricing editing', () => {
     expect(retry).toHaveBeenCalledWith(['jobs']);
   });
 
+  it('keeps the emergency rate and travel the app saved with the price', async () => {
+    store.jobs = [
+      job({
+        status: 'lead',
+        pricingInputs: {
+          isEmergency: true,
+          emergencyMultiplier: 2,
+          travelMiles: 10,
+          travelFeePerMile: 2,
+          minimumJobFee: 0,
+          taxPercent: 0,
+        },
+      }),
+    ];
+    renderScreen();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit estimate' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+
+    await waitFor(() => expect(writes.updateJobPricing).toHaveBeenCalledTimes(1));
+    // labor 4×90×2 = 720, travel 10×2 = 20.
+    expect(writes.updateJobPricing.mock.calls[0][1].estimateTotal).toBeCloseTo(740, 2);
+  });
+
   it('rejects a blank pricing field', async () => {
     store.jobs = [job({ status: 'lead' })];
     renderScreen();

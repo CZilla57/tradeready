@@ -35,7 +35,12 @@ enum NativeMileageLog {
     /// Rate row copy. Deliberately not RN's TaxSetAsideCard line ("not synced"):
     /// `trips` is a synced canonical collection in this app, so the honest
     /// statement is that the rate is a saved setting, not a device-local fact.
-    static let rateDisclosure = "Applies to every logged trip in the deduction estimate. Saved with your settings."
+    static func rateDisclosure(_ rate: BusinessMileageRate) -> String {
+        switch rate {
+        case .irs: "Each trip uses the IRS standard rate for its date. Saved with your settings."
+        case .custom: "Applies to every logged trip in the deduction estimate. Saved with your settings."
+        }
+    }
 
     /// In-range trips, newest first. RN compares the date strings directly
     /// (`a.date < b.date ? 1 : -1`) rather than parsing them.
@@ -65,14 +70,14 @@ enum NativeMileageLog {
         trips: [Canonical.Trip],
         start: Date,
         end: Date,
-        rate: Decimal
+        rate: BusinessMileageRate
     ) -> NativeMileageSummaryCard {
         let summary = NativeMileage.summary(trips: trips, start: start, end: end, rate: rate)
         let tripLabel = summary.tripCount == 1 ? "trip" : "trips"
         return NativeMileageSummaryCard(
             deductionText: NativeMoneyFormat.money(summary.deduction),
             subtitle: "\(NativeMileage.formatMiles(summary.totalMiles)) · \(summary.tripCount) \(tripLabel) · "
-                + "\(NativeMoneyFormat.money(rate))/mi"
+                + NativeMileage.rateText(rate, trips: trips, start: start, end: end)
         )
     }
 

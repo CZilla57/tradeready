@@ -150,8 +150,8 @@ struct NativeMileageLogView: View {
     /// here so the number on the card can be understood where it is read.
     private var rateRow: some View {
         VStack(alignment: .leading, spacing: 2) {
-            CurrencyField(title: "Mileage rate", value: $store.settings.mileageRate)
-            Text(NativeMileageLog.rateDisclosure)
+            NativeMileageRateRows(settings: $store.settings)
+            Text(NativeMileageLog.rateDisclosure(store.effectiveMileageRate))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             // P12-008 review (fix round 1, R41): a rate that was not saved
@@ -165,6 +165,33 @@ struct NativeMileageLogView: View {
     private func openedTrip(for target: NativeTripEditorTarget) -> Canonical.Trip? {
         guard case .edit(let id) = target else { return nil }
         return store.canonicalTrips.first { $0.id == id }
+    }
+}
+
+/// The IRS rate, or the owner's own: used here and in Pricing Defaults.
+struct NativeMileageRateRows: View {
+    @Binding var settings: BusinessSettings
+
+    var body: some View {
+        Toggle("Use IRS mileage rate", isOn: $settings.usesIRSMileageRate)
+        if settings.usesIRSMileageRate {
+            LabeledContent(
+                "Today’s rate",
+                value: BusinessMileageRate.text(BusinessMileageRate.irs.rate(on: BusinessSettings.today)) + "/mi"
+            )
+        } else {
+            LabeledContent("Mileage rate") {
+                HStack(spacing: 2) {
+                    TextField(
+                        "Mileage rate", value: $settings.mileageRate,
+                        format: .number.precision(.fractionLength(2...3))
+                    )
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    Text("/mi").foregroundStyle(.secondary)
+                }
+            }
+        }
     }
 }
 

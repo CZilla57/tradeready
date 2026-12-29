@@ -36,6 +36,9 @@ struct NativeTaxSnapshotBlock: Equatable {
     var incomeRateSet: Bool
     var needsVehicleChoice: Bool
     var ratesKnown: Bool
+    /// Set from January 1 until last year's final payment is due: the figures
+    /// are for that whole year.
+    var priorYear: Int? = nil
 }
 
 /// `BusinessSnapshot` without `asOf`/`tax` — `aggregateSnapshot`'s return shape.
@@ -174,7 +177,7 @@ enum NativeBusinessSnapshotEngine {
         expenses: [Canonical.Expense],
         trips: [Canonical.Trip],
         values: NativeTaxSettingsValues,
-        mileageRate: Decimal,
+        mileageRate: BusinessMileageRate,
         now: Date
     ) -> NativeTaxSnapshotBlock {
         var settings = values.taxWindowSettings
@@ -195,7 +198,8 @@ enum NativeBusinessSnapshotEngine {
             dueLabel: NativeTaxBreakdown.deadlineText(summary.period),
             incomeRateSet: values.taxIncomeRate != nil,
             needsVehicleChoice: summary.needsVehicleChoice,
-            ratesKnown: summary.current.ratesKnown
+            ratesKnown: summary.current.ratesKnown,
+            priorYear: summary.isPriorYear ? summary.period.year : nil
         )
     }
 
@@ -215,7 +219,7 @@ enum NativeBusinessSnapshotEngine {
         expenses: [Canonical.Expense],
         trips: [Canonical.Trip],
         values: NativeTaxSettingsValues,
-        mileageRate: Decimal,
+        mileageRate: BusinessMileageRate,
         now: Date,
         includeTax: Bool = true
     ) -> NativeBusinessSnapshot {

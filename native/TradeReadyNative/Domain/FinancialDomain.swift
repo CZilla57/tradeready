@@ -659,8 +659,57 @@ struct TaxTrip: Equatable {
     var miles: Decimal
 }
 
+/// What one business mile is worth as a deduction: the IRS standard rate on
+/// the day of the trip, or a rate the owner typed for every trip.
+enum BusinessMileageRate: Equatable, Sendable {
+    case irs
+    case custom(Decimal)
+
+    /// IRS standard mileage rates for business use, by first day in effect.
+    /// Sources: irs.gov "Standard mileage rates" and Notice 2027-2. The IRS
+    /// announces the next year's rate in December: add it here each year.
+    static let irsRates: [(from: String, rate: Decimal)] = [
+        ("2023-01-01", FinancialDecimal.value("0.655")),
+        ("2024-01-01", FinancialDecimal.value("0.67")),
+        ("2025-01-01", FinancialDecimal.value("0.70")),
+        ("2026-01-01", FinancialDecimal.value("0.725")),
+        ("2026-07-01", FinancialDecimal.value("0.76")),
+        ("2027-01-01", FinancialDecimal.value("0.765")),
+    ]
+
+    /// The rate for a trip on `date` ("YYYY-MM-DD").
+    func rate(on date: String) -> Decimal {
+        switch self {
+        case .custom(let rate): rate
+        case .irs: (Self.irsRates.last { $0.from <= date } ?? Self.irsRates[0]).rate
+        }
+    }
+
+    /// Unrounded. Miles at the same rate are added up first, then passed
+    /// through `roundingMiles`.
+    func deduction(
+        for trips: [(date: String, miles: Decimal)],
+        roundingMiles: (Decimal) -> Decimal = { $0 }
+    ) -> Decimal {
+        Dictionary(grouping: trips) { rate(on: $0.date) }.reduce(Decimal.zero) { total, group in
+            total + roundingMiles(group.value.reduce(Decimal.zero) { $0 + $1.miles }) * group.key
+        }
+    }
+
+    /// "$0.76", "$0.765"
+    static func text(_ rate: Decimal) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.numberStyle = .currency
+        formatter.currencyCode = "USD"
+        formatter.minimumFractionDigits = 2
+        formatter.maximumFractionDigits = 3
+        return formatter.string(from: NSDecimalNumber(decimal: rate)) ?? "$0.00"
+    }
+}
+
 struct TaxWindowSettings: Equatable {
-    var mileageRate: Decimal = FinancialDecimal.value("0.70")
+    var mileageRate = BusinessMileageRate.irs
     var incomeRatePercent: Decimal?
     var vehicleDeductionMethod: VehicleDeductionMethod?
 }
@@ -672,6 +721,9 @@ struct TaxWindowSummary: Equatable {
     var needsVehicleChoice: Bool
     var incomeRateSet: Bool
     var yearToDateTripCount: Int
+    /// The period belongs to last year (its last payment is due in January),
+    /// so `yearToDate` covers all of `period.year`.
+    var isPriorYear = false
 }
 
 enum TaxEstimateEngine {
@@ -681,6 +733,7 @@ enum TaxEstimateEngine {
     static let socialSecurityWageBase: [Int: Decimal] = [
         2025: 176_100,
         2026: 184_500,
+        2027: 192_300,
     ]
 
     private static var utcCalendar: Calendar {
@@ -709,10 +762,13 @@ enum TaxEstimateEngine {
         ]
     }
 
+    /// The period whose payment is due next. A period stays current through
+    /// its own deadline, about two weeks after it ends, so the amount to pay
+    /// is still on screen when the payment is due.
     static func currentPeriod(on date: String) -> TaxPeriod {
         let year = Int(date.prefix(4)) ?? 0
-        return periods(for: year).first { date >= $0.start && date <= $0.end }
-            ?? periods(for: year)[3]
+        let candidates = [periods(for: year - 1)[3]] + periods(for: year)
+        return candidates.first { date <= $0.due } ?? candidates[4]
     }
 
     static func splitDeductibleExpenses(
@@ -731,13 +787,13 @@ enum TaxEstimateEngine {
     static func resolveVehicleDeduction(
         method: VehicleDeductionMethod?,
         miles: Decimal,
-        mileageRate: Decimal,
+        mileageDeduction: Decimal,
         fuelExpenses: Decimal
     ) -> VehicleDeductionResult {
         switch method {
         case .mileage:
             return VehicleDeductionResult(
-                deduction: FinancialDecimal.cents(miles * mileageRate),
+                deduction: FinancialDecimal.cents(mileageDeduction),
                 needsChoice: false
             )
         case .actual:
@@ -795,7 +851,9 @@ enum TaxEstimateEngine {
             let vehicle = resolveVehicleDeduction(
                 method: settings.vehicleDeductionMethod,
                 miles: miles,
-                mileageRate: settings.mileageRate,
+                mileageDeduction: settings.mileageRate.deduction(
+                    for: windowTrips.map { (date: $0.date, miles: $0.miles) }
+                ),
                 fuelExpenses: split.fuel
             )
             // Phase 28 (tips spec §6.3): tips are business income.
@@ -814,14 +872,15 @@ enum TaxEstimateEngine {
         }
 
         let current = estimateWindow(from: period.start, through: period.end)
-        let ytd = estimateWindow(from: yearStart, through: today)
+        let ytd = estimateWindow(from: yearStart, through: min(today, "\(year)-12-31"))
         return TaxWindowSummary(
             period: period,
             current: current.0,
             yearToDate: ytd.0,
             needsVehicleChoice: ytd.1.needsChoice,
             incomeRateSet: settings.incomeRatePercent != nil,
-            yearToDateTripCount: ytd.2
+            yearToDateTripCount: ytd.2,
+            isPriorYear: !today.hasPrefix("\(year)")
         )
     }
 }

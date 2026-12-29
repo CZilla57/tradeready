@@ -54,7 +54,7 @@ struct NativeTaxSettingsView: View {
                     Text(NativeTaxBreakdownCopy.vehicleLabel)
                 } footer: {
                     Text(NativeTaxBreakdownCopy.vehicleHelp(
-                        mileageRateText: NativeMoneyFormat.money(editor.mileageRate)
+                        mileageRateText: BusinessMileageRate.text(editor.mileageRate)
                     ))
                 }
 

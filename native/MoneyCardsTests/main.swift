@@ -485,7 +485,7 @@ private func testMileageCard() {
     ]
     let range = NativeCashBasis.range(for: "this_month", now: march10)
     let card = NativeMoneyMileageCard.make(
-        trips: trips, start: range.start, end: range.end, rate: decimal("0.7")
+        trips: trips, start: range.start, end: range.end, rate: .custom(decimal("0.7"))
     )
     expectEqual(card.summary.tripCount, 2, "only the window's trips count")
     expectEqual(card.summary.totalMiles, decimal("12.4"), "miles sum")
@@ -493,7 +493,7 @@ private func testMileageCard() {
     expectEqual(card.subtitle, "12.4 mi · 2 trips · $0.70/mi", "mileage subtitle copy")
 
     let single = NativeMoneyMileageCard.make(
-        trips: trips, start: range.start, end: range.start, rate: decimal("0.7")
+        trips: trips, start: range.start, end: range.start, rate: .custom(decimal("0.7"))
     )
     expectEqual(single.subtitle, "0.0 mi · 0 trips · $0.70/mi", "an empty window still reads truthfully")
 }
@@ -510,7 +510,7 @@ private func testTaxCard() {
     let trips = [trip(#"{"id":"t1","date":"2026-03-10","miles":100}"#)]
     let card = NativeMoneyTaxCard.make(
         invoices: invoices, expenses: expenses, trips: trips,
-        values: NativeTaxSettingsValues(), mileageRate: decimal("0.7"), now: march10
+        values: NativeTaxSettingsValues(), mileageRate: .custom(decimal("0.7")), now: march10
     )
     expectEqual(card.breakdown.yearToDateTripCount, 1, "the card reports this device's YTD trips")
     // income 1500 − deductible 300 (materials; fuel is the vehicle side) with no
@@ -533,7 +533,7 @@ private func testTaxCard() {
     let elected = NativeMoneyTaxCard.make(
         invoices: invoices, expenses: expenses, trips: trips,
         values: NativeTaxSettingsValues(taxIncomeRate: 22, vehicleDeductionMethod: .mileage),
-        mileageRate: decimal("0.7"), now: march10
+        mileageRate: .custom(decimal("0.7")), now: march10
     )
     expect(!elected.breakdown.needsVehicleChoice, "a chosen method clears the prompt")
     expectEqual(elected.breakdown.incomeRatePrompt, nil, "a set rate clears the rate prompt")
@@ -629,7 +629,7 @@ private func testOverviewComposition() {
         trips: [trip(#"{"id":"t1","date":"2026-03-10","miles":10}"#)],
         pricebook: [pricebookEntry()],
         taxValues: NativeTaxSettingsValues(),
-        mileageRate: decimal("0.7"), laborCostRate: nil, now: march10
+        mileageRate: .custom(decimal("0.7")), laborCostRate: nil, now: march10
     )
     expectEqual(march.state, .content, "recorded work renders the sections")
     expectEqual(march.summary.periodLabel, "This Month", "the summary names the chip")
@@ -643,7 +643,7 @@ private func testOverviewComposition() {
     let lastMonth = NativeMoneyOverview.make(
         filter: .lastMonth, invoices: invoices, expenses: expenses, jobs: jobs,
         trips: [], pricebook: [], taxValues: NativeTaxSettingsValues(),
-        mileageRate: decimal("0.7"), laborCostRate: nil, now: march10
+        mileageRate: .custom(decimal("0.7")), laborCostRate: nil, now: march10
     )
     expectEqual(lastMonth.summary.periodLabel, "Last Month", "switching chips relabels the summary")
     expectEqual(lastMonth.summary.income, 500, "switching chips re-windows the figures")
@@ -655,7 +655,7 @@ private func testOverviewComposition() {
     let allTime = NativeMoneyOverview.make(
         filter: .allTime, invoices: invoices, expenses: expenses, jobs: jobs,
         trips: [], pricebook: [], taxValues: NativeTaxSettingsValues(),
-        mileageRate: decimal("0.7"), laborCostRate: nil, now: march10
+        mileageRate: .custom(decimal("0.7")), laborCostRate: nil, now: march10
     )
     expectEqual(allTime.previousRange, nil, "all time has no previous window")
     expectEqual(allTime.summary.netProfitChangePercent, nil, "so no change badges")
@@ -665,7 +665,7 @@ private func testOverviewComposition() {
     let empty = NativeMoneyOverview.make(
         filter: .thisMonth, invoices: [], expenses: [], jobs: [],
         trips: [], pricebook: [], taxValues: NativeTaxSettingsValues(),
-        mileageRate: decimal("0.7"), laborCostRate: nil, now: march10
+        mileageRate: .custom(decimal("0.7")), laborCostRate: nil, now: march10
     )
     expectEqual(empty.state, .trueEmpty, "nothing anywhere is the true-empty state")
     expectEqual(empty.summary.income, 0, "the summary still reads zero")
@@ -693,7 +693,7 @@ private func testLeadSourceCard() {
         NativeMoneyOverview.make(
             filter: filter, invoices: invoices, expenses: [], jobs: jobs,
             trips: [], pricebook: [], taxValues: NativeTaxSettingsValues(),
-            mileageRate: decimal("0.7"), laborCostRate: nil, customers: customers, now: march10
+            mileageRate: .custom(decimal("0.7")), laborCostRate: nil, customers: customers, now: march10
         )
     }
 
@@ -702,7 +702,7 @@ private func testLeadSourceCard() {
     let defaulted = NativeMoneyOverview.make(
         filter: .thisMonth, invoices: invoices, expenses: [], jobs: jobs,
         trips: [], pricebook: [], taxValues: NativeTaxSettingsValues(),
-        mileageRate: decimal("0.7"), laborCostRate: nil, now: march10
+        mileageRate: .custom(decimal("0.7")), laborCostRate: nil, now: march10
     )
     expectEqual(defaulted.leadSources, nil, "lead sources: existing call sites compile and hide the card")
 
@@ -767,7 +767,7 @@ private func testReferralCard() {
         NativeMoneyOverview.make(
             filter: .thisMonth, invoices: invoices, expenses: [], jobs: [],
             trips: [], pricebook: [], taxValues: NativeTaxSettingsValues(),
-            mileageRate: decimal("0.7"), laborCostRate: nil, customers: customers, now: march10
+            mileageRate: .custom(decimal("0.7")), laborCostRate: nil, customers: customers, now: march10
         )
     }
     let withoutReferrer = [customer(#"{"id":"c_bea","name":"Bea","leadSource":"referral"}"#)]

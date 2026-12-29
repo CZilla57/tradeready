@@ -148,7 +148,7 @@ private let phoenix: Calendar = {
 private func projectSnapshot(_ jobs: [Canonical.Job], invoices: [Canonical.Invoice] = []) -> WidgetSnapshot {
     let business = NativeBusinessSnapshotEngine.make(
         invoices: invoices, jobs: jobs, customers: [], expenses: [], trips: [],
-        values: NativeTaxSettingsValues(), mileageRate: 0.7, now: snapshotNow
+        values: NativeTaxSettingsValues(), mileageRate: .custom(0.7), now: snapshotNow
     )
     return NativeWidgetSnapshotProjection.project(jobs: jobs, business: business, now: snapshotNow, calendar: phoenix)
 }

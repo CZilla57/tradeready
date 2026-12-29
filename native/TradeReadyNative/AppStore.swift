@@ -3906,8 +3906,10 @@ final class AppStore: ObservableObject {
         draft.laborHours = Decimal(job.laborHours)
         draft.laborRate = Decimal(job.laborRate)
         guard draft.laborHours > 0 || !draft.materials.isEmpty || !draft.jobCosts.isEmpty else { return nil }
-        // The minimum job fee is a floor on the price, not a cost.
+        // The minimum job fee is a floor on the price and the emergency rate a
+        // surcharge; neither is a cost.
         draft.minimumJobFee = 0
+        draft.isEmergency = false
         return NSDecimalNumber(decimal: PricingEngine.breakEvenPrice(draft.input)).doubleValue
     }
 
@@ -5609,12 +5611,25 @@ final class AppStore: ObservableObject {
         if let recipient = aiConsentMissing(for: Self.aiRecipient(for: route)) {
             throw NativeCoachTransportError.consentRequired(recipient)
         }
+        let sessionBytes = aiConsentOwnerBinding == nil ? nil : scheduleBookingSessionBytes(explicit: nil)
+        let generation = accountBoundaryGeneration
         return try await coachTransport.sendMessage(
             route: route,
             messages: [NativeCoachMessage(role: .user, text: userMessage)],
             systemPrompt: systemPrompt,
-            sessionBytes: aiConsentOwnerBinding == nil ? nil : scheduleBookingSessionBytes(explicit: nil)
+            sessionBytes: sessionBytes,
+            refreshSession: aiSessionRefresher(excluding: sessionBytes),
+            shouldContinue: { [weak self] in
+                await MainActor.run { self?.accountBoundaryGeneration == generation }
+            }
         ).text
+    }
+
+    /// Renews an expired sign-in for a TradeReady AI request the server
+    /// refused with 401. Nil when there was no session to begin with.
+    private func aiSessionRefresher(excluding used: Data?) -> (@Sendable () async -> Data?)? {
+        guard let used else { return nil }
+        return { [weak self] in await self?.scheduleBookingRefreshedSession(excluding: used) }
     }
 
     /// The route `sendCampaignDraftRequest` sends along, and the input its
@@ -11108,7 +11123,7 @@ final class AppStore: ObservableObject {
         "date", "method", "note", "voidedAt", "merchant", "category",
         "businessName", "contactName", "region", "trade", "paymentNotes",
         "materialMarkup", "overheadPercent", "marginPercent", "minimumJobFee",
-        "emergencyMultiplier", "mileageRate", "ownerLaborCostRate", "workDayStart",
+        "emergencyMultiplier", "mileageRate", "mileageRateIsCustom", "ownerLaborCostRate", "workDayStart",
         "workDayEnd", "workDays", "appointmentMinutes", "bufferMinutes",
         "invoicePrefix", "invoiceStart", "autoOutreachEnabled", "autoSendEmailEnabled",
         "appointmentRemindersEnabled", "appointmentConfirmTemplate", "onMyWayTemplate",
@@ -11536,6 +11551,12 @@ extension AppStore {
             requests: snapshot.payload.bookingRequests ?? [],
             jobs: snapshot.payload.jobs ?? []
         )
+    }
+
+    /// The online booking behind a job, while the owner can still decline it.
+    func declinableBooking(jobID: String) -> Canonical.BookingRequest? {
+        guard let job = snapshot.payload.jobs?.first(where: { $0.id == jobID }) else { return nil }
+        return NativeBookingAttention.declinableBooking(for: job, requests: snapshot.payload.bookingRequests ?? [])
     }
 
     /// Atomic intake after a verified pull, with a pull of its own:
@@ -14502,6 +14523,7 @@ extension AppStore {
         do {
             reply = try await coachTransport.sendMessage(
                 route: route, messages: history, systemPrompt: systemPrompt, sessionBytes: sessionBytes,
+                refreshSession: aiSessionRefresher(excluding: sessionBytes),
                 // F3: an account boundary or "New chat" during on-device
                 // generation must not fall back to the backend with the old
                 // owner's session token and business summary.
@@ -15136,7 +15158,7 @@ extension AppStore {
             trips: canonicalTrips,
             pricebook: canonicalPricebook,
             taxValues: taxSettingsValues,
-            mileageRate: snapshot.payload.settings?.mileageRate ?? NativeMileage.defaultMileageRate,
+            mileageRate: effectiveMileageRate,
             laborCostRate: snapshot.payload.settings?.laborCostRate,
             customers: canonicalCustomers,
             now: now
@@ -15154,9 +15176,9 @@ extension AppStore {
         )
     }
 
-    /// `settings.mileageRate ?? DEFAULT_MILEAGE_RATE` — the rate the mileage
+    /// The IRS rate or the owner's own — the rate the mileage
     /// summary, the tax estimate, and the log screen all read.
-    var effectiveMileageRate: Decimal {
+    var effectiveMileageRate: BusinessMileageRate {
         NativeMileage.effectiveRate(snapshot.payload.settings)
     }
 

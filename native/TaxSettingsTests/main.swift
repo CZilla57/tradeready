@@ -61,7 +61,7 @@ private func testCanonicalMapping() {
     let engineSettings = configured.taxWindowSettings
     expectEqual(engineSettings.incomeRatePercent, decimal("12.5"), "engine rate")
     expectEqual(engineSettings.vehicleDeductionMethod, .actual, "engine method")
-    expectEqual(engineSettings.mileageRate, decimal("0.70"), "engine mileage default")
+    expectEqual(engineSettings.mileageRate, .irs, "engine mileage default")
 }
 
 // MARK: - sheet validation + merge semantics
@@ -122,8 +122,8 @@ private func testTaxWindowAndCopy() {
     let values = NativeTaxSettingsValues(taxIncomeRate: 10, vehicleDeductionMethod: .mileage)
     let mileage = summarize(settings: values.taxWindowSettings)
     expectEqual(mileage.period.quarter, 3, "July 18 2026 is period 3")
-    expectEqual(mileage.current.netProfit, decimal("630"), "Q3 net profit with mileage deduction")
-    expectEqual(mileage.yearToDate.netProfit, decimal("1795"), "YTD net profit")
+    expectEqual(mileage.current.netProfit, decimal("627.5"), "Q3 net profit with mileage deduction")
+    expectEqual(mileage.yearToDate.netProfit, decimal("1791.25"), "YTD net profit")
     expect(!mileage.needsVehicleChoice, "mileage chosen")
     expect(mileage.incomeRateSet, "rate set")
     expectEqual(mileage.yearToDateTripCount, 2, "YTD trip count")
@@ -165,6 +165,15 @@ private func testTaxWindowAndCopy() {
     expectEqual(unknownCard.staleRatesNote, NativeTaxBreakdownCopy.staleRatesNote, "stale rates note for unknown year")
     expectEqual(unknownCard.deadlineText, "Jan 15, 2031", "Q4 deadline carries the year")
     expectEqual(unknownCard.periodRangeText, "Sep 1 – Dec 31", "Q4 period range")
+    let january = NativeTaxBreakdown.make(
+        summary: TaxEstimateEngine.summarize(
+            invoices: [], expenses: [], trips: [], settings: TaxWindowSettings(), on: "2027-01-03"
+        ),
+        values: NativeTaxSettingsValues()
+    )
+    expectEqual(january.periodSummaryText, "Sep 1 – Dec 31 · set aside by Jan 15, 2027", "January names the payment due")
+    expectEqual(january.yearToDateText, "$0.00 for all of 2026", "January names last year")
+    expectEqual(january.mileageDisclosure, "Mileage from your trip log (0 trips in 2026).", "January counts last year's trips")
 
     let voided = TaxEstimateEngine.summarize(
         invoices: [invoice(#"{"id":"i3","amount":1000,"due":"2026-07-01","paid":false,"payments":[{"id":"p9","amount":1000,"date":"2026-06-15","method":"cash","voidedAt":"2026-06-16"}]}"#)],
@@ -302,9 +311,9 @@ private func testEditorModel() {
     let blank = editor()
     expect(blank.selectedMethod == nil, "never pre-selects a method")
     expect(blank.showsMethodUnsetNote, "unset note shows with no method (:153-155)")
-    expectEqual(blank.mileageRate, decimal("0.70"), "mileage rate falls back to DEFAULT_MILEAGE_RATE")
+    expectEqual(blank.mileageRate, BusinessMileageRate.irs.rate(on: NativeCashBasis.ymd(Date())), "mileage rate falls back to today's IRS rate")
     expectEqual(NativeTaxSettingsEditor(settings: nil).rateText, "", "no settings record seeds blank")
-    expectEqual(NativeTaxSettingsEditor(settings: nil).mileageRate, decimal("0.70"), "no settings record uses 0.70")
+    expectEqual(NativeTaxSettingsEditor(settings: nil, today: "2027-01-02").mileageRate, decimal("0.765"), "no settings record uses the IRS rate")
     expectEqual(editor(#""mileageRate":0.655"#).mileageRate, decimal("0.655"), "stored mileage rate shown")
 
     // TaxSettingsModal.test.js: blank save → {}.

@@ -117,7 +117,7 @@ private func testReportsAndCards() {
         trips: Fixture.trips,
         pricebook: Fixture.pricebook,
         taxValues: NativeTaxSettingsValues(taxIncomeRate: decimal("25"), vehicleDeductionMethod: .mileage),
-        mileageRate: decimal("0.7"),
+        mileageRate: .custom(decimal("0.7")),
         laborCostRate: nil,
         now: quarterThree
     )
@@ -128,7 +128,7 @@ private func testReportsAndCards() {
 
     // The mileage card and the mileage log must agree on the same window.
     let logCard = NativeMileageLog.summaryCard(
-        trips: Fixture.trips, start: range.start, end: range.end, rate: decimal("0.7")
+        trips: Fixture.trips, start: range.start, end: range.end, rate: .custom(decimal("0.7"))
     )
     expectEqual(logCard.deductionText, overview.mileage.deductionText, "log card and overview card agree")
     expectEqual(logCard.subtitle, overview.mileage.subtitle, "log card and overview subtitle agree")
@@ -140,7 +140,7 @@ private func testReportsAndCards() {
         expenses: Fixture.expenses,
         trips: Fixture.trips,
         values: NativeTaxSettingsValues(taxIncomeRate: decimal("25"), vehicleDeductionMethod: .mileage),
-        mileageRate: decimal("0.7"),
+        mileageRate: .custom(decimal("0.7")),
         now: quarterThree
     )
     expect(!tax.breakdown.needsVehicleChoice, "an elected method clears the vehicle prompt")

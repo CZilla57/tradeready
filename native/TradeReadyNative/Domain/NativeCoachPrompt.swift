@@ -118,8 +118,9 @@ enum NativeCoachPrompt {
                 var caveats = ""
                 if !tax.incomeRateSet { caveats += " Income-tax rate not set — figure is SE tax only." }
                 if tax.needsVehicleChoice { caveats += " Vehicle deduction method not chosen." }
+                let yearText = tax.priorYear.map { "for all of \($0)" } ?? "year to date"
                 prompt += "\nTax set-aside estimate: $\(toFixed0(tax.periodReserve)) for \(tax.periodLabel) " +
-                    "(set aside by \(tax.dueLabel)); $\(toFixed0(tax.yearToDateReserve)) year to date.\(caveats) " +
+                    "(set aside by \(tax.dueLabel)); $\(toFixed0(tax.yearToDateReserve)) \(yearText).\(caveats) " +
                     "You may cite these as set-aside guidance only — for filing, deduction elections, " +
                     "eligibility, or business-entity questions, decline and refer the user to a tax professional."
             }

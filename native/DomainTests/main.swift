@@ -367,9 +367,9 @@ do {
     expect(split.nonVehicle, 350, "tax expenses exclude fuel and out-of-window rows")
     expect(split.fuel, 200, "tax fuel held apart")
 
-    expect(TaxEstimateEngine.resolveVehicleDeduction(method: .mileage, miles: 100, mileageRate: decimal("0.7"), fuelExpenses: 500), VehicleDeductionResult(deduction: 70, needsChoice: false), "mileage election")
-    expect(TaxEstimateEngine.resolveVehicleDeduction(method: .actual, miles: 100, mileageRate: decimal("0.7"), fuelExpenses: 500), VehicleDeductionResult(deduction: 500, needsChoice: false), "actual vehicle-cost election")
-    expect(TaxEstimateEngine.resolveVehicleDeduction(method: nil, miles: 100, mileageRate: decimal("0.7"), fuelExpenses: 500), VehicleDeductionResult(deduction: 0, needsChoice: true), "unset vehicle election deducts neither")
+    expect(TaxEstimateEngine.resolveVehicleDeduction(method: .mileage, miles: 100, mileageDeduction: 70, fuelExpenses: 500), VehicleDeductionResult(deduction: 70, needsChoice: false), "mileage election")
+    expect(TaxEstimateEngine.resolveVehicleDeduction(method: .actual, miles: 100, mileageDeduction: 70, fuelExpenses: 500), VehicleDeductionResult(deduction: 500, needsChoice: false), "actual vehicle-cost election")
+    expect(TaxEstimateEngine.resolveVehicleDeduction(method: nil, miles: 100, mileageDeduction: 70, fuelExpenses: 500), VehicleDeductionResult(deduction: 0, needsChoice: true), "unset vehicle election deducts neither")
 
     let worked = TaxEstimateEngine.estimate(TaxEstimateInput(
         collectedIncome: 10000,
@@ -400,7 +400,38 @@ do {
     expect(periods.map(\.due), ["2026-04-15", "2026-06-15", "2026-09-15", "2027-01-15"], "2026 estimated-tax deadlines")
     expect(TaxEstimateEngine.periods(for: 2027)[3].due, "2028-01-17", "Saturday deadline shifts to Monday")
     expect(TaxEstimateEngine.periods(for: 2029)[0].due, "2029-04-16", "Sunday deadline shifts to Monday")
-    expect(TaxEstimateEngine.currentPeriod(on: "2026-06-01").quarter, 3, "June income belongs to tax period three")
+    for (day, year, quarter) in [
+        ("2026-04-15", 2026, 1), ("2026-04-16", 2026, 2),
+        ("2026-06-01", 2026, 2), ("2026-06-16", 2026, 3),
+        ("2026-09-15", 2026, 3), ("2026-12-31", 2026, 4),
+        ("2027-01-01", 2026, 4), ("2027-01-15", 2026, 4), ("2027-01-16", 2027, 1),
+        ("2028-01-17", 2027, 4), ("2028-01-18", 2028, 1),
+    ] {
+        let period = TaxEstimateEngine.currentPeriod(on: day)
+        expect(period.year == year && period.quarter == quarter, true, "the payment due next on \(day)")
+    }
+    let january = TaxEstimateEngine.summarize(
+        invoices: [invoice(id: "jan", amount: 3000, payments: [
+            payment(id: "q1", amount: 2000, date: "2026-02-01"),
+            payment(id: "q4", amount: 900, date: "2026-11-01"),
+            payment(id: "new", amount: 100, date: "2027-01-05"),
+        ])],
+        expenses: [], trips: [TaxTrip(date: "2026-11-02", miles: 10), TaxTrip(date: "2027-01-04", miles: 10)],
+        settings: TaxWindowSettings(incomeRatePercent: 0, vehicleDeductionMethod: nil), on: "2027-01-10"
+    )
+    expect(january.current.netProfit, 900, "January shows last year's final period until it is due")
+    expect(january.yearToDate.netProfit, 2900, "the year figure is all of last year")
+    expect(january.isPriorYear && january.yearToDateTripCount == 1, true, "January figures are marked as last year's")
+    expect(TaxEstimateEngine.estimate(TaxEstimateInput(collectedIncome: 1, deductibleExpenses: 0, vehicleDeduction: 0, incomeRatePercent: 0, year: 2027)).ratesKnown, true, "2027 wage base is loaded")
+
+    // IRS rate changes on 2026-07-01 and 2027-01-01.
+    for (day, rate) in [("2025-12-31", "0.70"), ("2026-06-30", "0.725"), ("2026-07-01", "0.76"),
+                        ("2026-12-31", "0.76"), ("2027-01-01", "0.765"), ("2031-05-05", "0.765")] {
+        expect(BusinessMileageRate.irs.rate(on: day), decimal(rate), "IRS rate on \(day)")
+    }
+    let split = [(date: "2026-06-30", miles: Decimal(100)), (date: "2026-07-01", miles: Decimal(100))]
+    expect(BusinessMileageRate.irs.deduction(for: split), decimal("148.5"), "each trip uses its own date's rate")
+    expect(BusinessMileageRate.custom(1).deduction(for: split), 200, "an owner's own rate covers every trip")
 
     let invoices = [
         invoice(id: "i1", amount: 1500, payments: [
@@ -423,7 +454,7 @@ do {
         expenses: expenses,
         trips: trips,
         settings: TaxWindowSettings(
-            mileageRate: decimal("0.7"),
+            mileageRate: .custom(decimal("0.7")),
             incomeRatePercent: 10,
             vehicleDeductionMethod: .mileage
         ),
@@ -439,7 +470,7 @@ do {
         invoices: invoices,
         expenses: expenses,
         trips: trips,
-        settings: TaxWindowSettings(mileageRate: decimal("0.7")),
+        settings: TaxWindowSettings(mileageRate: .custom(decimal("0.7"))),
         on: "2026-07-18"
     )
     expect(unset.current.netProfit, 700, "unset vehicle method deducts neither")

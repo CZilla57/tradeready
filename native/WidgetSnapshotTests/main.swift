@@ -129,7 +129,7 @@ private let now = ISO8601DateFormatter().date(from: "2026-08-03T19:00:00Z")!
 private func business(invoices: [Canonical.Invoice], jobs: [Canonical.Job] = [], at date: Date = now) -> NativeBusinessSnapshot {
     NativeBusinessSnapshotEngine.make(
         invoices: invoices, jobs: jobs, customers: [], expenses: [], trips: [],
-        values: NativeTaxSettingsValues(), mileageRate: 0.7, now: date
+        values: NativeTaxSettingsValues(), mileageRate: .custom(0.7), now: date
     )
 }
 
@@ -686,7 +686,7 @@ private func testPublisherCommitObserver() async {
             NativeBusinessSnapshotEngine.make(
                 invoices: canonical.payload.invoices ?? [], jobs: canonical.payload.jobs ?? [],
                 customers: [], expenses: [], trips: [], values: NativeTaxSettingsValues(),
-                mileageRate: 0.7, now: date
+                mileageRate: .custom(0.7), now: date
             )
         },
         ownerBinding: { owner },

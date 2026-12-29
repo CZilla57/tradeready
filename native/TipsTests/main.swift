@@ -356,7 +356,7 @@ private func testAccountingPackage() {
 // MARK: - Tax set-aside, lead-source control total
 
 private func testTaxAndLeadSource() {
-    let window = TaxWindowSettings(mileageRate: dec("0.70"), incomeRatePercent: 10, vehicleDeductionMethod: nil)
+    let window = TaxWindowSettings(mileageRate: .custom(dec("0.70")), incomeRatePercent: 10, vehicleDeductionMethod: nil)
     func profit(_ invoices: [LedgerInvoice]) -> Decimal {
         TaxEstimateEngine.summarize(invoices: invoices, expenses: [], trips: [], settings: window, on: "2026-03-20").yearToDate.netProfit
     }
