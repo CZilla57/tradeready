@@ -231,7 +231,7 @@ cd "$REPO_ROOT"
 say "This uploads the native app from: $REPO_ROOT"
 note "Branch: $(git rev-parse --abbrev-ref HEAD) @ $(git rev-parse --short HEAD)"
 ask APP_VERSION "Version (Enter for 2.0.1):"; APP_VERSION="${APP_VERSION:-2.0.1}"
-ask APP_BUILD "Build number (Enter for 17):"; APP_BUILD="${APP_BUILD:-17}"
+ask APP_BUILD "Build number (Enter for 18):"; APP_BUILD="${APP_BUILD:-18}"
 until [[ "$APP_BUILD" =~ ^[0-9]+$ ]]; do
   warn "The build number must be digits only."
   ask APP_BUILD "Build number:"

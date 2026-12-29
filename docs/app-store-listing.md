@@ -458,7 +458,7 @@ everything.** No ATT prompt exists in the app, correctly.
 
 - [ ] Paste the description and the 2.0.1 What's New above. Name, subtitle and keywords are
       unchanged. Promo text can change anytime
-- [ ] Upload build 18 (type 18 in the wizard) and attach it, not build 17. Build 17 has an outdated
+- [ ] Upload build 18 (the wizard's default) and attach it, not build 17. Build 17 has an outdated
       line about where Moonshot (Kimi) stores data
 - [ ] Confirm the 2.0.1 paywall still shows a 2-week free trial; if not, fix "2-week" in QUICK
       ANSWERS

@@ -79,7 +79,7 @@ The checks are read-only; no rows means the migration is in place: `supabase/ver
      because the app sends its changes before it reads new ones.
    - Known limit: an unreadable invoice's number is not known, so a new invoice could reuse it.
 4. **Smaller fixes.**
-   - Both upload scripts default to 2.0.1 and build 17 (enter 18 for the next upload), and pass the
+   - Both upload scripts default to 2.0.1 and build 18, and pass the
      PostHog key (and the host, if set).
      The upload wizard asks for the key. Check App Privacy in App Store Connect before turning
      analytics on.
@@ -132,8 +132,8 @@ Nothing from the review is left to build. The open items are the decisions and t
 - Before submitting: update App Privacy in App Store Connect. Analytics is on in build 17, and the
   public page is missing Payment Info. Details are in the 2.0.1 checklist in
   `docs/app-store-listing.md`.
-- Upload 2.0.1 (build 18): run `scripts/testflight-upload-wizard.sh` and type 18 for the build number;
-  it still suggests 17. It builds whatever is in the folder, uncommitted edits included.
+- Upload 2.0.1 (build 18): run `scripts/testflight-upload-wizard.sh`. The defaults are 2.0.1 and
+  build 18. It builds whatever is in the folder, uncommitted edits included.
   Paste the Sentry DSN when asked, or crash reporting will be off.
 - Check on a phone, with 2.0.1 from TestFlight (build 17 is there now):
   - [ ] Email an estimate; the PDF is attached.

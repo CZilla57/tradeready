@@ -638,9 +638,9 @@ if begin S19 "Ship the native build"; then
     fi
   done
   say "Version 2.0.1 (the native release N; it must stay below the Expo rollback candidate R 2.1.1)."
-  say "The build number must be above every earlier upload of the app: native 2.0.0 went up to 16, R used 14."
-  step "Check App Store Connect › TestFlight for anything higher than 16 first."
-  ask BUILD_NO "Build number for this upload (17 unless TestFlight shows higher):"
+  say "The build number must be above every earlier upload of the app: native 2.0.1 went up to 17, R used 14."
+  step "Check App Store Connect › TestFlight for anything higher than 17 first."
+  ask BUILD_NO "Build number for this upload (18 unless TestFlight shows higher):"
   [[ "$BUILD_NO" =~ ^[0-9]+$ ]] || die "Build number must be a whole number."
   say "Dry run (prints the archive, export and upload commands; uploads nothing):"
   sh "$REPO/native/phase-12-testflight-upload.sh" --version 2.0.1 --build "$BUILD_NO" | tail -12 | sed 's/^/    /'
