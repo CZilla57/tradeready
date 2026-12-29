@@ -1,4 +1,13 @@
-# App Store listing — TradeReady (refreshed 2026-10-16 for 2.0.0, build 15)
+# App Store listing — TradeReady (updated 2026-12-29 for 2.0.1, build 17)
+
+**Status, 2026-12-29:** 2.0.0 (build 16) is live, since 2026-11-21. The next submission is
+2.0.1 (build 17). The live page still shows the old 1.x description: the one below was never
+pasted into App Store Connect. The description can only change with a new version, so paste it
+with 2.0.1. Follow "Owner pre-submission checklist — 2.0.1".
+
+2026-12-29 update (2.0.1): "cash-flow forecasts" → "revenue forecasts" (the app has a revenue
+forecast only); the customer portal "lets them ask to reschedule or cancel" (rescheduling is
+always a request, and so is cancelling a job the owner scheduled); What's New for 2.0.1 added.
 
 Everything below respects the claims rule: only device-verified or
 code-verified-and-shipping features are claimed. Route optimization, team
@@ -118,7 +127,7 @@ Keywords are an ASO lever, not an AEO one, and nothing in the repo
 records ASC search-volume data to justify a swap. Candidates if a slot
 frees up: booking, checklist, autopay. Never add a competitor's name.
 
-## Description (4000 chars max — this draft 3930)
+## Description (4000 chars max — this draft 3935)
 
 TradeReady is a job management app for self-employed tradespeople: plumbers, electricians, HVAC techs, roofers, carpenters, landscapers, handymen and other solo contractors. It prices jobs, sends estimates and invoices, collects card payments, and keeps your schedule, customers and numbers on your iPhone or iPad.
 
@@ -140,7 +149,7 @@ GET PAID FASTER
 RUN EVERY JOB
 • Job forms and checklists: ready-made templates (site safety, HVAC maintenance, electrical, plumbing and more) or your own, with photos on any item and a shareable PDF report
 • Properties and equipment history: every service address for a customer, plus the make, model, serial number, install date and warranty of the equipment there, with a heads-up before a warranty runs out
-• Online booking: customers pick a real open slot from your link, and a customer portal lets them reschedule or cancel
+• Online booking: customers pick a real open slot from your link, and a customer portal lets them ask to reschedule or cancel
 • Calendar sync: busy times from the calendars on your iPhone keep those slots off your booking page, and your jobs can appear in a TradeReady calendar
 • Time tracking, photos and notes on every job
 
@@ -151,7 +160,7 @@ GROW WITH THE CUSTOMERS YOU HAVE
 • Customer tags and review requests
 
 KNOW YOUR NUMBERS
-• Profit and loss, job profitability (estimate vs. actual), cash-flow forecasts and tax set-aside
+• Profit and loss, job profitability (estimate vs. actual), revenue forecasts and tax set-aside
 • A business coach that knows your numbers: ask about revenue, overdue invoices or what to charge
 • Expenses with receipt scanning, a mileage log, and a one-tap accountant export
 • Read-only API keys to connect your bookkeeping tools
@@ -174,29 +183,36 @@ Questions? support@gettradereadyapp.com. A real person reads it.
 
 ## Screenshot captions (2.0.0 set — 6.9" and 13" iPad)
 
-Marketing frames (upload these): `assets/app-store/2.0.0/marketing/`,
-rendered in Remotion from `~/dev/tradeready-promo/src/appstore/Marketing.tsx`
+Marketing frames are in `assets/app-store/2.0.0/marketing/`. The selected,
+numbered files to upload are in `assets/app-store/2.0.0/submission/iphone/`
+and `assets/app-store/2.0.0/submission/ipad/`.
+They are rendered in Remotion from `~/dev/tradeready-promo/src/appstore/Marketing.tsx`
 (`npx remotion still src/appstore/index.ts <id> <out.png>`). The style matches
 the live 1.x set: navy field, blue glow behind the device, bold two-line
-headline, one-line subhead. The headline and subhead are the caption text;
+headline, short subhead. The headline and subhead are the caption text;
 copy lives in `SLIDES` in `Marketing.tsx`. Order is deliberate: the first
 three are what most people see without swiping.
 
 | # | File | Headline | Subhead | Screen |
 |---|---|---|---|---|
-| 1 | `M01-Today.png` | Start every day in control. | Jobs, follow-ups, and insights at a glance. | Today |
+| 1 | `M01-Today.png` | See what needs attention today. | Jobs, follow-ups, and insights in one view. | Today |
 | 2 | `M02-Options.png` | Good, better, best estimates. | Offer options. Customers pick one online. | Send Estimate |
 | 3 | `M03-Pricing.png` | Price every job with confidence. | Labor, materials, overhead, and margin in one place. | Pricing calculator |
-| 4 | `M04-Autopay.png` | Get paid without chasing it. | Autopay for maintenance plans, card payment links, and tips. | Invoice with autopay (mockup) |
-| 5 | `M05-Checklists.png` | Checklists that finish the job. | Inspection and safety forms with photos and a PDF report. | Job checklist |
-| 6 | `M06-Equipment.png` | Know every unit you service. | Equipment, serial numbers, and warranties at every address. | Property & equipment |
-| 7 | `M07-Calendar.png` | Your schedule, sorted. | Day and week views that work around your calendar. | Calendar |
+| 4 | `M04-Autopay.png` | Offer autopay for repeat work. | Payment links for other invoices, too. | Invoice with autopay (mockup) |
+| 5 | `M05-Checklists.png` | Checklists built for the field. | Capture photos and results, then share a PDF report. | Job checklist |
+| 6 | `M06-Equipment.png` | Track equipment at every address. | Serial numbers, warranties, and job history together. | Property & equipment |
+| 7 | `M07-Calendar.png` | See your day at a glance. | Plan jobs around your calendar in day or week view. | Calendar |
 | 8 | `M08-Profit.png` | Know your profit on every job. | Estimate vs. actual, down to what you earned per hour. | Estimate vs actual (mockup) |
 | 9 | `M09-Widgets.png` | Your next job, one glance away. | Home Screen widgets for your next job and job timer. | Home Screen widgets |
-| 10 | `M10-iPad.png` (13" iPad, 2064×2752) | Built for iPhone and iPad. | Your whole business on a bigger screen. | iPad job detail, dark |
+| 10 | `M10-iPad.png` (13" iPad, 2064×2752) | Every job detail, on iPad. | Customer, equipment, estimate, and forms in one view. | iPad job detail, dark |
 
 Frames 1–9 are 6.9" iPhone (1320×2868). ASC needs a separate 13" iPad
 set; M10 is the only iPad frame so far (ASC requires at least one).
+The iPhone submission order is Today, Options, Pricing, Profit, Autopay,
+Checklists, Equipment, Widgets. The Calendar frame remains an alternate:
+its mostly empty day view contributes less at App Store thumbnail size.
+Before upload, compare the Autopay and Profit mockups with the release build;
+replace them with actual captures when those populated states are available.
 Raw captures the frames are built from are in `assets/app-store/2.0.0/`
 (the 04b tip invoice is a spare in `mock/`).
 
@@ -215,7 +231,26 @@ screenshots to show the app in use. Replace a mockup with a real capture
 once the state can be produced (Stripe connected for 4; a completed job
 with tracked hours and expenses for 8).
 
-## What's New (version 2.0.0, build 15 — paste into ASC as-is)
+## What's New (version 2.0.1, build 17 — paste into ASC as-is)
+
+TradeReady 2.0.1 keeps repeat work on schedule and fixes several billing problems.
+
+NEW
+• Recurring visits now appear on your calendar 60 days ahead, and you can cancel a whole series
+
+FIXED
+• Deposits no longer replace the full invoice amount
+• Repeat plans no longer create duplicate invoices
+• Estimate PDFs, Siri shortcuts and the business coach are more reliable
+• The route map is clearer, plus smaller fixes throughout
+
+Questions? support@gettradereadyapp.com — a real person reads it.
+
+Notes cover changes since 2.0.0. The recurring-visit and duplicate-invoice work also needs the
+server version deployed 2026-12-29. Check these claims on a phone with the TestFlight build before
+submitting (steps in `docs/native-launch-readiness-handoff.md`, "Owner tasks").
+
+## What's New (version 2.0.0 — shipped 2026-11-21 with edited wording, kept for the record)
 
 TradeReady 2.0 is rebuilt from the ground up as a native iPhone and iPad app, with new ways to win work and get paid.
 
@@ -413,13 +448,33 @@ everything.** No ATT prompt exists in the app, correctly.
   non-functional: the repo had no index.html, so the site root returned
   404. Do not delete index.html from tradeready-legal.
 - Privacy Policy URL: https://gettradereadyapp.com/privacy.html
-- Version: **2.0.0** — attach **build 15** (native, archived 2026-10-15 from
-  master `905bd76`, uploaded via Organizer; must stay below Expo rollback
-  candidate R 2.1.1). Minimum iOS 17.0; iPhone and iPad.
-- Previous: 1.1.0 build 7 (submitted 2026-08-01); live before 2.0 is
-  1.2.1 (Expo).
+- Version: **2.0.1** — attach **build 17** (native; not uploaded as of
+  2026-12-29; upload with `scripts/testflight-upload-wizard.sh`; must stay
+  below Expo rollback candidate R 2.1.1). Minimum iOS 17.0; iPhone and iPad.
+- Live now: 2.0.0 build 16 (native, since 2026-11-21). Before that: 1.2.1
+  (Expo).
 
-## Owner pre-submission checklist — 2.0.0 (added 2026-10-16)
+## Owner pre-submission checklist — 2.0.1 (added 2026-12-29)
+
+- [ ] Paste the description and the 2.0.1 What's New above. Name, subtitle and keywords are
+      unchanged. Promo text can change anytime
+- [ ] Attach build 17
+- [ ] Confirm the 2.0.1 paywall still shows a 2-week free trial; if not, fix "2-week" in QUICK
+      ANSWERS
+- [ ] App Privacy: declare Payment Info (the public page doesn't show it; the table above says to
+      declare it). Then decide on Physical Address, Performance Data, Other Diagnostic Data and
+      Other Usage Data: the app's privacy file (`N/PrivacyInfo.xcprivacy`) lists all four, but the
+      public page and the table above don't
+- [ ] Privacy policy: it calls PostHog analytics "anonymous", but the app links it to the account's
+      user ID. Correct the policy before adding the PostHog key to a build
+- [ ] iPad screenshot 1: the heading says November 19 but the calendar shows October 16. Recapture it
+- [ ] iPhone screenshots 4 (Profit) and 5 (Autopay) are mockups. Replace them with real captures
+      when those screens can be produced
+- [ ] E-signatures: `ESIGN_V2` is now on for the live server, so the "off until" notes in this file
+      are out of date. The copy still doesn't claim them. Before it does, check the flow end to end
+      and update the App Review note
+
+## Owner pre-submission checklist — 2.0.0 (added 2026-10-16; 2.0.0 is live, kept for the record)
 
 - [ ] Paste promo text, description, What's New and captions above; the
       name, subtitle and keywords are unchanged. If 2.0 is already in
