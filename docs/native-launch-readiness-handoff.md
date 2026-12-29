@@ -6,7 +6,13 @@ Line numbers are from commit `bb58bfa5`; search for the function name if they mo
 ## Where things stand
 
 - Live on the App Store: 2.0.0 (build 16), since 2026-11-21.
-- Next release: 2.0.1 (build 17). Not uploaded as of this writing. The owner uploads it.
+- Next release: 2.0.1 (build 18). Not uploaded as of this writing. The owner uploads it.
+- TestFlight: 2.0.1 (build 17) was uploaded on 2026-12-29 with Sentry and PostHog on. Use it for
+  the phone checks, not for submission: it predates `79059c24`, which corrects where the app says
+  Moonshot (Kimi) stores data.
+- Privacy policy: corrected and published on 2026-12-29 (`0488aca` in the `tradeready-legal` repo).
+  It covers PostHog, Sentry, job photos and all seven AI providers. It promises to delete a user's
+  PostHog data if they email to ask; that is done by hand in PostHog.
 - Code: local branch `fix/launch-readiness`. Pushed to GitHub on 2026-12-29, not merged. It is
   about 90 commits ahead of `origin/master`.
 - Server: the live Worker (`26fccb5c-4da8-4ecc-8633-c983b6356d49`) was deployed from
@@ -33,7 +39,9 @@ app changes need the 2.0.1 build before customers see them.
 
 **Status:** both migrations were applied to the live database and checked on 2026-12-29. Every
 object listed in `supabase/verify/missing_objects.sql` was there too. The Worker was deployed after
-them. Next: release the app.
+them. The first scheduled run on it
+finished without errors and updated the one active job plan; no visit was due inside 60 days. Next:
+release the app.
 
 **The order used**, for reference: both migrations, then the Worker, then the app.
 
@@ -71,7 +79,8 @@ The checks are read-only; no rows means the migration is in place: `supabase/ver
      because the app sends its changes before it reads new ones.
    - Known limit: an unreadable invoice's number is not known, so a new invoice could reuse it.
 4. **Smaller fixes.**
-   - Both upload scripts now use 2.0.1 and build 17, and pass the PostHog key (and the host, if set).
+   - Both upload scripts default to 2.0.1 and build 17 (enter 18 for the next upload), and pass the
+     PostHog key (and the host, if set).
      The upload wizard asks for the key. Check App Privacy in App Store Connect before turning
      analytics on.
    - A portal request now reaches the owner as "Reschedule requested", "Cancellation requested" or
@@ -116,15 +125,17 @@ Nothing from the review is left to build. The open items are the decisions and t
 - Estimates: should sales tax have its own line? Customers currently see emergency, travel and tax
   combined as "Overhead & operating costs" (`native/TradeReadyNative/Domain/JobInvoiceDomain.swift`,
   also `utils/invoiceHelpers.ts` and `web/src/ui/billableMath.ts`).
-- App Store listing: it promises "cash-flow forecasts", but the review found a revenue forecast.
-  Reword the listing or build it.
 - `CLAUDE.md` says there are no current app users. The app is live, so that rule needs review.
 
 ## Owner tasks
 
-- Upload 2.0.1: run `scripts/testflight-upload-wizard.sh`. The defaults are now 2.0.1 and build 17.
+- Before submitting: update App Privacy in App Store Connect. Analytics is on in build 17, and the
+  public page is missing Payment Info. Details are in the 2.0.1 checklist in
+  `docs/app-store-listing.md`.
+- Upload 2.0.1 (build 18): run `scripts/testflight-upload-wizard.sh` and type 18 for the build number;
+  it still suggests 17. It builds whatever is in the folder, uncommitted edits included.
   Paste the Sentry DSN when asked, or crash reporting will be off.
-- Check on a phone, with 2.0.1 from TestFlight:
+- Check on a phone, with 2.0.1 from TestFlight (build 17 is there now):
   - [ ] Email an estimate; the PDF is attached.
   - [ ] Hold a long AI coach chat, and scan a receipt.
   - [ ] Say a Siri phrase.
@@ -145,9 +156,11 @@ The 2026-12-29 changes:
 - Both migrations were applied twice to a throwaway local Postgres, and their checks found nothing
   missing. The recurring function was exercised there too
   (`supabase/verify/local/recurring_records_test.sql`).
-- Not tested: the new notice, the route map and the recurring jobs prompts on a screen, the Worker
-  and the recurring function together on a real Supabase project, a real autopay charge, a real
-  failed email, or anything against the live database.
+- Live: the Worker's first scheduled run (15:30 UTC) called the recurring function and updated a real
+  plan. Nothing was due, so it created no visits or invoices.
+- `79059c24` (Moonshot text): the two suites that cover it pass and the Release build succeeds.
+- Not tested: the new notice, the route map and the recurring jobs prompts on a screen, creating a
+  visit or invoice on the live project, a real autopay charge, or a real failed email.
 
 Before that:
 

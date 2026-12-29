@@ -1,7 +1,7 @@
-# App Store listing — TradeReady (updated 2026-12-29 for 2.0.1, build 17)
+# App Store listing — TradeReady (updated 2026-12-29 for 2.0.1, build 18)
 
 **Status, 2026-12-29:** 2.0.0 (build 16) is live, since 2026-11-21. The next submission is
-2.0.1 (build 17). The live page still shows the old 1.x description: the one below was never
+2.0.1 (build 18, not uploaded yet). Build 17 is on TestFlight for testing only. The live page still shows the old 1.x description: the one below was never
 pasted into App Store Connect. The description can only change with a new version, so paste it
 with 2.0.1. Follow "Owner pre-submission checklist — 2.0.1".
 
@@ -231,7 +231,7 @@ screenshots to show the app in use. Replace a mockup with a real capture
 once the state can be produced (Stripe connected for 4; a completed job
 with tracked hours and expenses for 8).
 
-## What's New (version 2.0.1, build 17 — paste into ASC as-is)
+## What's New (version 2.0.1, build 18 — paste into ASC as-is)
 
 TradeReady 2.0.1 keeps repeat work on schedule and fixes several billing problems.
 
@@ -407,7 +407,7 @@ OCR, not stored on our servers), RevenueCat (subscription receipts), Stripe
 (payment links on the user's own Connect account), PostHog (analytics,
 identified by user id), Sentry (crashes, identified by user id),
 OpenStreetMap/Nominatim (typed address queries). Mileage trips sync to
-Supabase like other collections; job photos remain device-local. No ads,
+Supabase like other collections; job photos upload to Cloudflare R2 when signed in. No ads,
 no data brokers, no cross-app tracking. `identifyUser()` ties PostHog + Sentry to the
 Supabase user id, so usage/diagnostics are LINKED to identity — answer
 honestly, it costs nothing.
@@ -426,7 +426,7 @@ tracking = No**; **linked to the user's identity = Yes** unless noted):
 | Financial Info → Other Financial Info | Yes | App Functionality, Analytics | invoice/job amounts in the user's records; payment amounts in analytics events (Phase 28 Q1 added App Functionality to the manifest 2026-10-03) |
 | Purchases → Purchase History | Yes | App Functionality | RevenueCat subscription receipts |
 | User Content → Other User Content | Yes | App Functionality | customer records, jobs, notes, mileage trips, job forms, properties/equipment, tags (synced to Supabase; snapshots sent to AI providers); optional calendar busy start/end times only (Phase 26 decision 26-4, folded in 2026-10-16) |
-| User Content → Photos or Videos | Yes (declared 2026-08-06) | App Functionality | receipt scans sent via the authenticated backend to Groq for OCR, not stored server-side; job photos stay device-local |
+| User Content → Photos or Videos | Yes (declared 2026-08-06) | App Functionality | receipt scans sent via the authenticated backend to Groq for OCR, not stored server-side; job photos upload to Cloudflare R2 when the user is signed in |
 | Identifiers → User ID | Yes | App Functionality, Analytics | Supabase uid; also identifies PostHog/Sentry |
 | Usage Data → Product Interaction | Yes | Analytics | PostHog screen/feature events |
 | Diagnostics → Crash Data | Yes | App Functionality | Sentry crash reports |
@@ -448,7 +448,7 @@ everything.** No ATT prompt exists in the app, correctly.
   non-functional: the repo had no index.html, so the site root returned
   404. Do not delete index.html from tradeready-legal.
 - Privacy Policy URL: https://gettradereadyapp.com/privacy.html
-- Version: **2.0.1** — attach **build 17** (native; not uploaded as of
+- Version: **2.0.1** — attach **build 18** (native; not uploaded as of
   2026-12-29; upload with `scripts/testflight-upload-wizard.sh`; must stay
   below Expo rollback candidate R 2.1.1). Minimum iOS 17.0; iPhone and iPad.
 - Live now: 2.0.0 build 16 (native, since 2026-11-21). Before that: 1.2.1
@@ -458,15 +458,17 @@ everything.** No ATT prompt exists in the app, correctly.
 
 - [ ] Paste the description and the 2.0.1 What's New above. Name, subtitle and keywords are
       unchanged. Promo text can change anytime
-- [ ] Attach build 17
+- [ ] Upload build 18 (type 18 in the wizard) and attach it, not build 17. Build 17 has an outdated
+      line about where Moonshot (Kimi) stores data
 - [ ] Confirm the 2.0.1 paywall still shows a 2-week free trial; if not, fix "2-week" in QUICK
       ANSWERS
-- [ ] App Privacy: declare Payment Info (the public page doesn't show it; the table above says to
+- [ ] App Privacy: analytics is on in build 17, so check that Product Interaction and User ID are
+      marked as used for Analytics and linked to the user. Declare Payment Info (the public page doesn't show it; the table above says to
       declare it). Then decide on Physical Address, Performance Data, Other Diagnostic Data and
       Other Usage Data: the app's privacy file (`N/PrivacyInfo.xcprivacy`) lists all four, but the
       public page and the table above don't
-- [ ] Privacy policy: it calls PostHog analytics "anonymous", but the app links it to the account's
-      user ID. Correct the policy before adding the PostHog key to a build
+- [x] Privacy policy: corrected and published 2026-12-29 (PostHog, Sentry, job photos and all seven
+      AI providers)
 - [ ] iPad screenshot 1: the heading says November 19 but the calendar shows October 16. Recapture it
 - [ ] iPhone screenshots 4 (Profit) and 5 (Autopay) are mockups. Replace them with real captures
       when those screens can be produced
