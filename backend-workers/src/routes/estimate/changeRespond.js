@@ -27,9 +27,10 @@ import { edgeClientIp } from '../../../lib/esign/ip.js';
 import { fail, parseSignatureFields, validateTypedName } from '../../../lib/esign/validate.js';
 import { signApproval, tokenSha256 } from '../../../lib/esign/record.js';
 import {
-  eventsAtSigning, finishSigning, lockedSignature, storeEvidence, EVIDENCE_NOT_STORED,
+  afterResponse, eventsAtSigning, finishSigning, lockedSignature, storeEvidence, EVIDENCE_NOT_STORED,
 } from '../../../lib/esign/service.js';
 import { logEvent } from '../../../lib/esign/store.js';
+import { notifyOwnerOfDecision } from '../../../lib/estimate/decisionNotice.js';
 
 const allow = createRateLimiter({ limit: 10 });
 
@@ -168,6 +169,11 @@ export async function changeRespondHandler(c) {
     }
     const next = cos.slice();
     next[idx] = { ...co, approval: merged };
+    // Sent once, by the request whose write landed (never by a replay).
+    const tellOwner = () => afterResponse(c, notifyOwnerOfDecision(c.env, {
+      userId: row.user_id, jobId, documentType: 'change_order', decision, job: row.data,
+      changeOrder: co, signerName: typedName, declineReason, selection: null,
+    }));
 
     if (!signed) {
       try {
@@ -176,6 +182,7 @@ export async function changeRespondHandler(c) {
         console.error('[estimate/change-respond] upsert failed:', err.message);
         return c.json({ error: 'Database error' }, 500);
       }
+      tellOwner();
       if (decision === 'declined' && esignActive(c.env, existing.snapshot)) {
         await logEvent(c.env, {
           userId: row.user_id, jobId: String(jobId), changeOrderId: String(changeOrderId), tokenHash: tokenSha256(existing.token),
@@ -193,6 +200,7 @@ export async function changeRespondHandler(c) {
       return c.json({ error: 'Database error' }, 500);
     }
     if (updated) {
+      tellOwner();
       const { recordPending } = await finishSigning(c, {
         userId: row.user_id, record: signed.record, digest: signed.digest, email: sig.email, ip: edgeIp, userAgent,
       });

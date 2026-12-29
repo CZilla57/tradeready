@@ -19,10 +19,11 @@ import { createRateLimiter, validateReceiptPayload } from '../../lib/guards.js';
 import { enforceDailyCap } from '../../lib/aiUsage.js';
 import { appCors, clientIp, jsonBody } from '../appCors.js';
 
-// Groq's only vision-capable model as of 2026-07-30 (verified against
-// console.groq.com/docs/vision — do not assume llama-3.1-8b-instant, the
-// text-only model used elsewhere in this backend, supports images).
-const GROQ_VISION_MODEL = 'qwen/qwen3.6-27b';
+// Groq's vision-capable model as of 2026-12-28 (console.groq.com/docs/vision
+// and /docs/deprecations). Its predecessor qwen/qwen3.6-27b was shut down on
+// 2026-09-14, which broke every scan until this changed: when scans start
+// failing with 502, check the deprecations page first.
+const GROQ_VISION_MODEL = 'qwen/qwen3.8-27b';
 
 // 5 scans per user per minute — vision calls are the most expensive proxy
 // requests, and even a stack of paper receipts is one scan every ~12 seconds.
@@ -85,6 +86,9 @@ export async function receiptExtractHandler(c) {
       body: JSON.stringify({
         model: GROQ_VISION_MODEL,
         max_tokens: 300,
+        // Reading a receipt needs no reasoning, and reasoning tokens would
+        // use up the 300-token budget before the JSON is written.
+        reasoning_effort: 'none',
         messages: [
           {
             role: 'user',

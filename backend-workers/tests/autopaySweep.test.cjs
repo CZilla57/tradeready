@@ -381,7 +381,9 @@ describe('autopay sweep — housekeeping', () => {
 });
 
 describe('*/15 tick — invoice emails after autopay', () => {
-  const stamp = new Date(OPEN.getTime() - 3600e3).toISOString();
+  // REAL clock: the email sweep takes no injected `now`, and it drops requests
+  // older than 7 days, so a stamp fixed to OPEN stops matching over time.
+  const stamp = new Date(Date.now() - 3600e3).toISOString();
 
   test("a failure email supersedes the same run's invoice email (one email, not two)", async () => {
     w = W.world({

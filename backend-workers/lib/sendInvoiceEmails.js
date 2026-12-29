@@ -13,6 +13,7 @@
 const { selectInvoicesToAutoEmail } = require("./selectInvoicesToAutoEmail");
 const { buildInvoiceEmail } = require("./invoiceEmail");
 const { attachmentDecision, invoicePdfName } = require("./invoicePdfAttach");
+const { sbGetAll } = require("./autopay/store");
 
 // Same rationale as sendReminders.js's cap: sends are one-and-done per
 // invoice, so honest volume is bounded by NEW auto-invoices in a day; 25
@@ -75,12 +76,14 @@ async function runInvoiceEmails(env, { autopayHandled = new Set(), autopayByInvo
   let warnedMissingBucket = false;
 
   const [invRows, setRows, logRows] = await Promise.all([
+    // sbGetAll reads every page: PostgREST returns at most 1000 rows per
+    // request, so a single fetch would silently skip customers past that.
     // All non-deleted invoices; the selector filters to stamped+fresh+unpaid.
     // No jobs fetch (unlike sendReminders.js): a deposit-finalize job never
     // enters this path — shouldAutoInvoice refuses jobs with an invoiceId.
-    sbFetch(env, "invoices?deleted=is.false&select=id,user_id,data").then((r) => r.json()),
-    sbFetch(env, "settings?select=user_id,data").then((r) => r.json()),
-    sbFetch(env, "auto_invoice_email_log?select=user_id,invoice_id,sent_at").then((r) => r.json()),
+    sbGetAll(env, "invoices?deleted=is.false&select=id,user_id,data"),
+    sbGetAll(env, "settings?select=user_id,data", { key: "user_id" }),
+    sbGetAll(env, "auto_invoice_email_log?select=id,user_id,invoice_id,sent_at"),
   ]);
 
   const settingsByUser = new Map((setRows || []).map((r) => [r.user_id, r.data]));

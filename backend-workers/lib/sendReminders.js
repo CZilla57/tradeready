@@ -14,6 +14,7 @@
 const { selectInvoicesToRemind } = require("./selectInvoicesToRemind");
 const { buildReminderEmail } = require("./reminderEmail");
 const { autopayReminderExclusions } = require("./autopay/runAutopayCharges");
+const { sbGetAll } = require("./autopay/store");
 
 // Owner-tunable per-user daily ceiling. Reminders are one-and-done per
 // invoice, so honest volume is bounded by NEW overdue invoices in a day — 25
@@ -67,17 +68,19 @@ async function runReminders(env) {
   let capped = 0;
 
   const [invRows, setRows, logRows, jobRows] = await Promise.all([
+    // sbGetAll reads every page: PostgREST returns at most 1000 rows per
+    // request, so a single fetch would silently skip customers past that.
     // All non-deleted invoices; selectInvoicesToRemind filters out paid ones.
     // (Avoids fragile JSONB-filter URL encoding; scale is small at launch.)
-    sbFetch(env, "invoices?deleted=is.false&select=id,user_id,data").then((r) => r.json()),
-    sbFetch(env, "settings?select=user_id,data").then((r) => r.json()),
+    sbGetAll(env, "invoices?deleted=is.false&select=id,user_id,data"),
+    sbGetAll(env, "settings?select=user_id,data", { key: "user_id" }),
     // sent_at rides along so the daily cap can count today's rows per user
     // from the fetch we already make — no extra request, no schema change.
-    sbFetch(env, "auto_reminder_log?select=user_id,invoice_id,sent_at").then((r) => r.json()),
+    sbGetAll(env, "auto_reminder_log?select=id,user_id,invoice_id,sent_at"),
     // Needed so selectInvoicesToRemind can exclude a pre-work deposit
     // invoice whose job isn't done yet — "overdue" on that due date doesn't
     // mean the customer is late on a finished bill.
-    sbFetch(env, "jobs?deleted=is.false&select=id,user_id,data").then((r) => r.json()),
+    sbGetAll(env, "jobs?deleted=is.false&select=id,user_id,data"),
   ]);
 
   // Phase 24 (spec §4.10): an invoice an active autopay enrollment is about

@@ -31,10 +31,12 @@ const SETTINGS_ROW = {
 function makeFetch({ invoices, settings, log = [], resendBodies }) {
   return jest.fn(async (url, init = {}) => {
     const u = String(url);
+    // The sweep reads page by page until an empty one: one page here.
+    const paged = (v) => json(/[?&](id|user_id)=gt\./.test(u) ? [] : v);
     const json = (v) => ({ ok: true, status: 200, json: async () => v, text: async () => "" });
-    if (u.includes("/rest/v1/invoices")) return json(invoices);
-    if (u.includes("/rest/v1/settings")) return json(settings);
-    if (u.includes("auto_invoice_email_log") && (init.method || "GET") === "GET") return json(log);
+    if (u.includes("/rest/v1/invoices")) return paged(invoices);
+    if (u.includes("/rest/v1/settings")) return paged(settings);
+    if (u.includes("auto_invoice_email_log") && (init.method || "GET") === "GET") return paged(log);
     if (u.includes("auto_invoice_email_log") && init.method === "POST") return json([{ id: "log1" }]);
     if (u.includes("auto_invoice_email_log") && init.method === "PATCH") return json(null);
     if (u === "https://api.resend.com/emails") {

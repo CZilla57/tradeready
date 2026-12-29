@@ -514,6 +514,9 @@ describe('respond: record failures, idempotency, declines, email', () => {
   });
 });
 
+// The owner's "approved / declined" email looks up their settings and address.
+const isOwnerNoticeRead = (x) => x === 'GET /rest/v1/settings' || x.startsWith('GET /auth/v1/admin/users/');
+
 describe('flags off: exactly the previous behavior', () => {
   test('respond writes the legacy approval only, with the clientIp, and touches no esign table', async () => {
     const db = installBackend(jobRow());
@@ -523,7 +526,8 @@ describe('flags off: exactly the previous behavior', () => {
     const a = db.job.data.approval;
     expect(Object.keys(a).sort()).toEqual(['consentAt', 'decision', 'ip', 'sentAt', 'signerName', 'snapshot', 'token', 'userAgent']);
     expect(a.signerName).toBe('  Pat Lee ');
-    expect(db.calls.every((x) => x.endsWith('/rest/v1/jobs'))).toBe(true);
+    // Besides the job row, only the owner notice's two reads.
+    expect(db.calls.filter((x) => !x.endsWith('/rest/v1/jobs') && !isOwnerNoticeRead(x))).toEqual([]);
     expect(db.emails).toHaveLength(0);
   });
 
@@ -719,7 +723,7 @@ describe('change orders reach parity', () => {
     const res = await coRespond(db, { jobId: 'job-1', changeOrderId: 'co-1', token: CO_TOKEN, decision: 'approved', signerName: 'Pat' }, {});
     // change-respond stamps consentAt with `new Date()` (unchanged legacy code).
     expect(res.body).toEqual({ ok: true, decision: 'approved', consentAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
-    expect(db.calls).toEqual(['GET /rest/v1/jobs', 'POST /rest/v1/jobs']);
+    expect(db.calls.filter((x) => !isOwnerNoticeRead(x))).toEqual(['GET /rest/v1/jobs', 'POST /rest/v1/jobs']);
     // clientIp (rate limiting / legacy record) already prefers the edge header.
     expect(db.job.data.changeOrders[0].approval.ip).toBe(res.edgeIp);
     expect(db.job.data.changeOrders[0].approval.signatureRecordId).toBeUndefined();

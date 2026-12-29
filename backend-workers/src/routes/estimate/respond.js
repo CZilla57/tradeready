@@ -47,9 +47,10 @@ import { edgeClientIp } from '../../../lib/esign/ip.js';
 import { fail, parseSignatureFields, validateTypedName } from '../../../lib/esign/validate.js';
 import { signApproval, tokenSha256 } from '../../../lib/esign/record.js';
 import {
-  eventsAtSigning, finishSigning, lockedSignature, storeEvidence, EVIDENCE_NOT_STORED,
+  afterResponse, eventsAtSigning, finishSigning, lockedSignature, storeEvidence, EVIDENCE_NOT_STORED,
 } from '../../../lib/esign/service.js';
 import { logEvent } from '../../../lib/esign/store.js';
+import { notifyOwnerOfDecision } from '../../../lib/estimate/decisionNotice.js';
 
 const allow = createRateLimiter({ limit: 10 });
 
@@ -256,6 +257,12 @@ export async function estimateRespondHandler(c) {
       return c.json({ error: 'Database error' }, 500);
     }
     if (updated) {
+      // Only the request whose write landed tells the owner; the approved
+      // lock above returns before this, so a replay never sends a second one.
+      afterResponse(c, notifyOwnerOfDecision(c.env, {
+        userId: row.user_id, jobId, documentType: 'estimate', decision, job: row.data,
+        signerName: typedName, declineReason, selection: resolved || null,
+      }));
       // The decision is recorded and its evidence is already held; sealing
       // follows (never fails the response).
       if (signed) {
