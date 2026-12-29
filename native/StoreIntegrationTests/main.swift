@@ -3208,6 +3208,109 @@ struct StoreIntegrationTests {
             expect(store.referralCreditOwed(customerId: "c_sam", name: "Sam Ortiz") == 0, "34 nothing is owed afterwards")
         }
 
+        // A deposit is part of the job's bill, not the bill: a paid $500 deposit
+        // on a $2,000 job must end with $1,500 still owed (2026-12-28 review).
+        do {
+            func depositJob(id: String) -> Canonical.Job {
+                try! JSONDecoder().decode(Canonical.Job.self, from: Data("""
+                {"id":"\(id)","customerId":"c_dep","customerName":"Dee Posit","title":"Repipe",
+                 "description":"d","status":"approved","address":"1 Main",
+                 "estimateTotal":2000,"laborHours":10,"laborRate":100,"materials":[],
+                 "materialMarkup":0,"overhead":10,"margin":30,"notes":"",
+                 "createdAt":"2026-09-01T00:00:00.000Z"}
+                """.utf8))
+            }
+            let (store, dir) = try seed08Store(
+                jobs: ["j_part", "j_whole", "j_late"].map(depositJob(id:)),
+                customers: [], settings: settings08(bookingLink: nil), tag: "deposit-remainder")
+            let storeURL = dir.appendingPathComponent("store.json")
+            func invoice(_ jobID: String) -> Canonical.Invoice? {
+                try? snapshot08(storeURL).payload.invoices?.first { $0.jobId == jobID }
+            }
+            func jobStatus(_ jobID: String) -> String? {
+                try? snapshot08(storeURL).payload.jobs?.first { $0.id == jobID }?.status
+            }
+            func complete(_ jobID: String) {
+                guard var job = store.jobs.first(where: { $0.id == jobID }) else { return }
+                job.status = .complete
+                expect(store.upsert(job), "deposit: \(jobID) is completed")
+            }
+
+            guard var draft = store.invoiceFromJobDraft(jobID: "j_part") else {
+                expect(false, "deposit: the approved job opens a deposit draft")
+                throw StoreTestError.missingFixture
+            }
+            expect(draft.mode == .requestDeposit && draft.amount == 2000, "deposit: the form opens at the job total")
+            draft.amount = 500
+            expect(store.commitInvoiceFromJob(draft), "deposit: a $500 deposit request saves")
+            let requested = invoice("j_part")
+            expect(requested?.amount == 2000, "deposit: the invoice stays at the full job total")
+            expect(requested?.lineItems?.reduce(Decimal.zero) { $0 + $1.amount } == requested?.amount,
+                   "deposit: the invoice amount matches its line items")
+            expect(requested?.depositRequest?.amount == 500, "deposit: the $500 is recorded as the requested deposit")
+            expect(jobStatus("j_part") == "approved", "deposit: requesting it does not move the job")
+
+            var payment = Payment()
+            payment.amount = 500
+            guard let invoiceID = requested?.id,
+                  case let .success(partlyPaid) = store.recordPayment(invoiceID: invoiceID, payment: payment)
+            else {
+                expect(false, "deposit: the $500 payment records")
+                throw StoreTestError.missingFixture
+            }
+            expect(!partlyPaid.isPaid && partlyPaid.balance == 1500, "deposit: paying it leaves $1,500 owed")
+
+            complete("j_part")
+            guard let finalize = store.invoiceFromJobDraft(jobID: "j_part") else {
+                expect(false, "deposit: the completed job opens a finalize draft")
+                throw StoreTestError.missingFixture
+            }
+            expect(finalize.mode == .finalize && finalize.amount == 2000, "deposit: finalize prefills the full job total")
+            expect(store.commitInvoiceFromJob(finalize), "deposit: finalize saves")
+            let finalized = invoice("j_part")
+            expect(finalized?.paid == false
+                   && finalized.map { PaymentLedger.balanceDue(NativeCashBasis.ledgerInvoice($0)) } == 1500,
+                   "deposit: $1,500 is still owed after finalizing")
+            expect(jobStatus("j_part") == "invoiced", "deposit: the job is invoiced, not paid")
+
+            // Asking for the whole total is an ordinary invoice, not a deposit ask.
+            guard let whole = store.invoiceFromJobDraft(jobID: "j_whole") else {
+                expect(false, "deposit: the second job opens a deposit draft")
+                throw StoreTestError.missingFixture
+            }
+            expect(store.commitInvoiceFromJob(whole), "deposit: a full-total request saves")
+            expect(invoice("j_whole")?.amount == 2000 && invoice("j_whole")?.depositRequest == nil,
+                   "deposit: a full-total request records no separate deposit")
+
+            // The ask is outstanding until the deposit arrives, then the
+            // balance is next; finalizing replaces one that never arrived.
+            expect(store.outstandingDepositRequest(invoiceID: invoiceID) == nil, "deposit: a paid deposit is no longer asked for")
+            guard var late = store.invoiceFromJobDraft(jobID: "j_late") else {
+                expect(false, "deposit: the third job opens a deposit draft")
+                throw StoreTestError.missingFixture
+            }
+            late.amount = 500
+            expect(store.commitInvoiceFromJob(late), "deposit: the third job's deposit request saves")
+            let lateID = invoice("j_late")?.id ?? ""
+            expect(store.outstandingDepositRequest(invoiceID: lateID)?.amount == 500, "deposit: an unpaid deposit is still asked for")
+            complete("j_late")
+            guard var lowered = store.invoiceFromJobDraft(jobID: "j_late") else {
+                expect(false, "deposit: the third job opens a finalize draft")
+                throw StoreTestError.missingFixture
+            }
+            expect(lowered.finalizeShortfall == 0, "deposit: the full job total raises no warning")
+            lowered.amount = 500
+            expect(lowered.finalizeShortfall == 1500, "deposit: finalizing at $500 warns that $1,500 is unbilled")
+            lowered.amount = 2100
+            expect(lowered.finalizeShortfall == -100, "deposit: finalizing above the job total is flagged too")
+            lowered.amount = 2000
+            expect(store.commitInvoiceFromJob(lowered), "deposit: the third job finalizes")
+            expect(invoice("j_late")?.depositRequest == nil
+                   && store.outstandingDepositRequest(invoiceID: lateID) == nil,
+                   "deposit: the full bill replaces a deposit that was never paid")
+            expect(invoice("j_part")?.depositRequest?.amount == 500, "deposit: a received deposit stays on record")
+        }
+
         // P1 portal admin: saved-customer guard, server-first merge, already_exists adoption.
         do {
             let loader = ScheduleBookingTestLoader()

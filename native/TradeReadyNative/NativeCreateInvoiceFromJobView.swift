@@ -2,13 +2,16 @@ import SwiftUI
 
 /// The create/requestDeposit/finalize sheet, ported from
 /// `CreateInvoiceFromJobScreen.tsx`. Simpler than the estimate-review sheet —
-/// no composer hand-off, just a `Form` in the style of `InvoiceEditor`. Saving
+/// no composer hand-off, just a `Form` in the style of `InvoiceEditor`. A
+/// deposit is an amount to collect now from the full invoice, and finalizing
+/// for less than the job's work asks first. Saving
 /// calls `AppStore.commitInvoiceFromJob`, which re-derives line items from the
 /// job's current record rather than anything computed here.
 struct NativeCreateInvoiceFromJobView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State var draft: NativeInvoiceFromJobDraft
+    @State private var confirmingShortfall = false
 
     private var copy: (title: String, cta: String) {
         switch draft.mode {
@@ -27,6 +30,37 @@ struct NativeCreateInvoiceFromJobView: View {
             get: { NSDecimalNumber(decimal: draft.amount).doubleValue },
             set: { draft.amount = Decimal(string: String($0)) ?? 0 }
         )
+    }
+
+    // MARK: Deposit and finalize amounts
+
+    private var jobTotal: Decimal { draft.prefillReferenceAmount }
+
+    private func money(_ value: Decimal) -> String { NSDecimalNumber(decimal: value).doubleValue.currency }
+
+    private var depositNote: String {
+        if draft.amount > jobTotal {
+            return "That's more than the \(money(jobTotal)) job total, so the invoice will be for \(money(draft.amount))."
+        }
+        if draft.amount == jobTotal {
+            return "This asks for the full job total. Lower it to collect part now. The rest stays owed on the same invoice."
+        }
+        return "The invoice covers the full \(money(jobTotal)) job. After this deposit, \(money(jobTotal - draft.amount)) is still owed."
+    }
+
+    private func finalizeNotice(_ shortfall: Decimal) -> some View {
+        let total = jobTotal - draft.referralCreditToApply
+        return Section {
+            Text(shortfall > 0
+                 ? "The work on this job comes to \(money(total)). At this amount, \(money(shortfall)) won't be billed."
+                 : "The work on this job comes to \(money(total)). This amount is \(money(-shortfall)) more.")
+                .font(.footnote).foregroundStyle(Color.tradeWarningText)
+            Button("Use \(money(total))") { draft.amount = total }
+        }
+    }
+
+    private func save() {
+        if store.commitInvoiceFromJob(draft) { dismiss() }
     }
 
     // MARK: Referral credit (Phase 34, spec 2026-10-03-referral-program-design.md §5.6)
@@ -70,7 +104,7 @@ struct NativeCreateInvoiceFromJobView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if draft.mode != .finalize, draft.prefillReferenceAmount > 0 {
+                if draft.mode == .create, draft.prefillReferenceAmount > 0 {
                     let prefill = NSDecimalNumber(decimal: draft.prefillReferenceAmount).doubleValue
                     Section {
                         Text("Pre-filled from job estimate (\(prefill.currency)). Review and adjust if needed.")
@@ -84,6 +118,7 @@ struct NativeCreateInvoiceFromJobView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                if draft.finalizeShortfall != 0 { finalizeNotice(draft.finalizeShortfall) }
                 if draft.billedFromTracked {
                     Section {
                         Text("⏱ Billed from tracked time. Amount updated to match hours worked.")
@@ -93,7 +128,10 @@ struct NativeCreateInvoiceFromJobView: View {
                 Section("Customer") { TextField("Customer name", text: $draft.customer) }
                 Section("Details") {
                     TextField("Invoice number", text: $draft.number)
-                    CurrencyField(title: "Amount", value: amount)
+                    CurrencyField(title: draft.mode == .requestDeposit ? "Deposit to collect now" : "Amount", value: amount)
+                    if draft.mode == .requestDeposit, jobTotal > 0 {
+                        Text(depositNote).font(.footnote).foregroundStyle(.secondary)
+                    }
                     DatePicker("Due", selection: $draft.due, displayedComponents: .date)
                     TextField("Description of work", text: $draft.desc, axis: .vertical)
                 }
@@ -111,8 +149,14 @@ struct NativeCreateInvoiceFromJobView: View {
             .toolbar {
                 DismissableFormToolbar(title: copy.cta) {
                     guard canSave else { return }
-                    if store.commitInvoiceFromJob(draft) { dismiss() }
+                    if draft.finalizeShortfall > 0 { confirmingShortfall = true } else { save() }
                 }
+            }
+            .alert("Bill less than the job total?", isPresented: $confirmingShortfall) {
+                Button("Bill \(money(draft.amount))") { save() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("\(money(draft.finalizeShortfall)) of the work on this job won't be billed.")
             }
         }
         .nativeAnalyticsScreen(.createInvoiceFromJob)

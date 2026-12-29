@@ -56,7 +56,11 @@ struct NativeTapToPaySheet: View {
     let onSendReceipt: () -> Void
 
     init(invoiceID: String, store: AppStore, resources: NativeTapToPayEnvironment.Resources, onSendReceipt: @escaping () -> Void) {
-        let balance = store.invoices.first { $0.id == invoiceID }?.balanceCents ?? 0
+        // Opens at the deposit still being waited for, else the whole balance.
+        let deposit = store.outstandingDepositRequest(invoiceID: invoiceID)
+            .flatMap { NativeCardPresentPayment.cents(fromDollars: NSDecimalNumber(decimal: $0.amount).doubleValue) }
+        let liveBalance = store.invoices.first { $0.id == invoiceID }?.balanceCents ?? 0
+        let balance = min(deposit ?? liveBalance, liveBalance)
         _amountText = State(initialValue: String(format: "%.2f", NativeCardPresentPayment.dollars(fromCents: balance)))
         self.onSendReceipt = onSendReceipt
         _flow = StateObject(wrappedValue: NativeTapToPayFlow(
