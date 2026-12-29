@@ -423,6 +423,14 @@ preconditions frozen here):
    only the job's own `(date, start)`, so no move is required. A stricter
    `updated_at` bound in step 2 would need native to track each job's server
    `updated_at`, which it does not.
+7. *Note (2026-12-28):* a successful resolve now also rewrites `request.slot`,
+   so it is the booking's CURRENT time, not immutable history. The customer's
+   booking page and .ics read it and kept showing the original time.
+   `transition_booking` derives it from the job row in the same transaction
+   (never from the proof's `date`/`start`) and returns it as `slot`; the Worker
+   emails the customer that time once per committed resolve. Without
+   `supabase/migrations/20261228_booking_reschedule_slot.sql` the envelope has
+   no `slot`, and the Worker keeps the old behavior and sends nothing.
 
 Manage/ICS slot presentation (frozen): `GET manage` and `?format=ics`
 return the ORIGINAL booked `request.slot` forever — `request.slot` is

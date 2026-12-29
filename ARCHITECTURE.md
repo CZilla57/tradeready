@@ -362,7 +362,11 @@ Support and Legal are single-tap actions that live on the hub itself
   (`/api/booking/manage`: confirm / ICS download / request reschedule /
   cancel — strict state machine, history append); the owner responds from
   Today's booking rows (`/api/booking/respond`: resolve_reschedule /
-  decline — both free the reservation). All times are owner-naive strings;
+  decline — both free the reservation). A resolved reschedule also rewrites
+  the request's `slot` from the job's schedule inside `transition_booking`
+  (migration `supabase/migrations/20261228_booking_reschedule_slot.sql`), so
+  the manage page and ICS show the new time, and emails it to the customer
+  once. All times are owner-naive strings;
   UTC exists only at the public boundary via the owner's stored IANA zone.
 
 ### Settings / Business Profile

@@ -18,7 +18,10 @@ function icsEscape(s) {
     .replace(/\r?\n/g, '\\n');
 }
 
-function buildIcs({ businessName, slot, uid }) {
+// `sequence` is the event's revision (RFC 5545 §3.8.7.4). The UID never changes,
+// so without a higher SEQUENCE a calendar that already holds the event may treat
+// a rescheduled file as old news and keep the original time.
+function buildIcs({ businessName, slot, uid, sequence = 0 }) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -30,6 +33,7 @@ function buildIcs({ businessName, slot, uid }) {
     `DTSTAMP:${icsTime(slot.startUtc)}`,
     `DTSTART:${icsTime(slot.startUtc)}`,
     `DTEND:${icsTime(slot.endUtc)}`,
+    ...(sequence > 0 ? [`SEQUENCE:${sequence}`] : []),
     `SUMMARY:Appointment — ${icsEscape(businessName)}`,
     'END:VEVENT',
     'END:VCALENDAR',

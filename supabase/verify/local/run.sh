@@ -41,7 +41,7 @@ echo "== P12-024 compile and re-run"
 pq -q -f "$HERE/bootstrap.sql" >/dev/null 2>&1 || { echo "bootstrap failed"; exit 2; }
 pq -q -f "$MIG/20260807_booking_reservations.sql" >/dev/null 2>&1 || { echo "20260807 failed"; exit 2; }
 # Phase 26: 20261003_calendar_busy (one server-authority table) rides the same apply/re-apply check.
-for f in 20260920_booking_lifecycle_rpcs 20260921_booking_admin_state 20260922_portal_token_admin 20261003_calendar_busy; do
+for f in 20260920_booking_lifecycle_rpcs 20260921_booking_admin_state 20260922_portal_token_admin 20261003_calendar_busy 20261228_booking_reschedule_slot; do
   if pq -q -f "$MIG/$f.sql" >/dev/null 2>"$TMP/err"; then ok "$f applies"; else bad "$f applies: $(head -3 "$TMP/err")"; fi
   if pq -q -f "$MIG/$f.sql" >/dev/null 2>"$TMP/err"; then ok "$f re-applies (idempotent)"; else bad "$f re-applies: $(head -3 "$TMP/err")"; fi
 done
@@ -53,7 +53,9 @@ public.admin_booking_link(uuid,text,uuid,text,boolean,integer,text,jsonb)
 public.admin_portal_token(uuid,text,text,uuid,text,boolean,text,jsonb)
 public.booking_take_lock(uuid)
 public.booking_to_minutes(text)
-public.booking_is_client_caller()"
+public.booking_is_client_caller()
+public.booking_local_to_utc(text,text,text)
+public.booking_slot_from_job(uuid,text,text)"
 echo "$RPCS" | while read -r fn; do
   for role in anon authenticated; do
     r=$(pq -c "select has_function_privilege('$role', '$fn', 'execute')")
@@ -92,7 +94,7 @@ r=$(pq -c "select set_config('request.jwt.claims', '{\"role\":\"authenticated\"}
 eq "client JWT role is refused inside the function" "$r" '{"ok": false, "error": "forbidden"}'
 
 echo "== hosted-project verify SQL runs and is clean on the scratch DB"
-for v in booking_lifecycle_rpcs booking_admin_state portal_token_admin calendar_busy; do
+for v in booking_lifecycle_rpcs booking_admin_state portal_token_admin calendar_busy booking_reschedule_slot; do
   if pq -f "$HERE/../$v.sql" >"$TMP/v.out" 2>"$TMP/v.err"; then ok "$v.sql runs"; else bad "$v.sql: $(head -3 "$TMP/v.err")"; fi
 done
 # The grant queries are written so a clean project returns no rows; a leaked
@@ -126,6 +128,74 @@ r=$(pq -c "select public.admin_portal_token('$OWNER','cu1','mint','55555555-5555
 eq "portal mint commits" "$r" "committed"
 r=$(pq -c "select public.admin_portal_token('$OWNER','cu1','mint','66666666-6666-6666-6666-666666666666','h2',null,encode(extensions.digest('ptok2','sha256'),'hex'),'{\"ok\":true}'::jsonb) ->> 'error'")
 eq "portal second mint is already_exists" "$r" "already_exists"
+
+echo "== 20261228 resolved reschedule moves the booking slot"
+RS=cccccccc-cccc-cccc-cccc-cccccccccccc
+RSX=dddddddd-dddd-dddd-dddd-dddddddddddd
+pq -q -c "insert into auth.users values ('$RS'), ('$RSX')" >/dev/null
+pq -q -c "insert into public.settings (user_id, data) values ('$RS', '{\"schedule\":{\"timeZone\":\"America/New_York\"}}')" >/dev/null
+OLDSLOT='{"date":"2027-01-12","start":"09:00","end":"10:00","timeZone":"America/New_York","startUtc":"2027-01-12T14:00:00.000Z","endUtc":"2027-01-12T15:00:00.000Z","kept":1}'
+rs_seed() { # request-id job-id job-json [status]
+  pq -q -c "insert into public.jobs (id, user_id, data) values ('$2','$RS','$3')" >/dev/null
+  pq -q -c "insert into public.\"bookingRequests\" (id, user_id, data) values ('$1','$RS', jsonb_build_object('status','${4:-reschedule_requested}','manageToken','mt_$1','convertedJobId','$2','other','kept','slot','$OLDSLOT'::jsonb,'history','[{\"event\":\"booked\"}]'::jsonb))" >/dev/null
+  pq -q -c "insert into public.booking_reservations (id, user_id, request_id, slot_date, slot_start, slot_end, slot_start_utc, slot_end_utc) values ('rv_$1','$RS','$1','2027-01-12','09:00','10:00', now() + (random() * 1e6) * interval '1 second', now())" >/dev/null
+}
+rs_resolve() { # request-id proof-sql
+  pq -c "select public.transition_booking('$1','$RS',null,array['reschedule_requested'],'confirmed','{\"event\":\"resolve_reschedule\"}'::jsonb,true,$2)"
+}
+rs_slot() { pq -c "select concat_ws(' ', s->>'date', s->>'start', s->>'end', s->>'timeZone', s->>'startUtc', s->>'endUtc') from (select data->'slot' s from public.\"bookingRequests\" where id='$1') q"; }
+proof() { echo "'{\"jobId\":\"$1\",\"updatedAt\":\"2020-01-01T00:00:00Z\",\"date\":\"$2\",\"start\":\"$3\"}'::jsonb"; }
+
+rs_seed rs1 rsj1 '{"scheduledDate":"2027-01-14","scheduledStartTime":"14:30","scheduledEndTime":"16:00"}'
+out=$(rs_resolve rs1 "$(proof rsj1 2027-01-14 14:30)")
+NEWSLOT="2027-01-14 14:30 16:00 America/New_York 2027-01-14T19:30:00.000Z 2027-01-14T21:00:00.000Z"
+eq "slot is the job's schedule in the owner zone" "$(rs_slot rs1)" "$NEWSLOT"
+eq "envelope returns the stored slot" "$(pq -c "select '$out'::jsonb->'slot' = data->'slot' and '$out'::jsonb->>'ok' = 'true' from public.\"bookingRequests\" where id='rs1'")" "t"
+eq "status, one history entry, other fields and unknown slot fields kept" "$(pq -c "select concat_ws(' ', data->>'status', jsonb_array_length(data->'history'), data->>'other', data->'slot'->>'kept', data->>'manageToken') from public.\"bookingRequests\" where id='rs1'")" "confirmed 2 kept 1 mt_rs1"
+eq "old hold released" "$(pq -c "select status from public.booking_reservations where request_id='rs1'")" "cancelled"
+eq "retry is invalid_state" "$(rs_resolve rs1 null)" '{"ok": false, "error": "invalid_state", "status": "confirmed"}'
+
+rs_seed rs2 rsj2 '{"scheduledDate":"2027-01-14","scheduledStartTime":"15:00","scheduledEndTime":"16:00"}'
+eq "a superseded proof is refused" "$(rs_resolve rs2 "$(proof rsj2 2027-01-14 14:30)")" '{"ok": false, "error": "schedule_changed", "status": "reschedule_requested"}'
+eq "and leaves slot and hold alone" "$(rs_slot rs2 | cut -c1-16) $(pq -c "select status from public.booking_reservations where request_id='rs2'")" "2027-01-12 09:00 booked"
+rs_resolve rs2 null >/dev/null
+eq "proof-less resolve uses the converted job" "$(rs_slot rs2 | cut -c1-22)" "2027-01-14 15:00 16:00"
+
+rs_seed rs3 rsj3 '{"scheduledDate":"2027-01-14","scheduledStartTime":"14:30","laborHours":2.5}'
+rs_resolve rs3 null >/dev/null
+eq "no end time: laborHours sets the end" "$(rs_slot rs3 | cut -c1-22)" "2027-01-14 14:30 17:00"
+rs_seed rs4 rsj4 '{"scheduledDate":"2027-01-14","scheduledStartTime":"23:30"}'
+rs_resolve rs4 null >/dev/null
+eq "no end time late at night stays inside the day" "$(rs_slot rs4 | cut -c1-22)" "2027-01-14 23:30 23:59"
+
+rs_seed rs5 rsj5 '{"scheduledDate":""}'
+eq "unscheduled job: resolves, returns no slot" "$(rs_resolve rs5 null)" '{"ok": true, "status": "confirmed"}'
+eq "unscheduled job: slot untouched" "$(pq -c "select data->'slot' = '$OLDSLOT'::jsonb from public.\"bookingRequests\" where id='rs5'")" "t"
+pq -q -c "insert into public.jobs (id, user_id, data) values ('rsjx','$RSX','{\"scheduledDate\":\"2027-01-20\",\"scheduledStartTime\":\"08:00\"}')" >/dev/null
+eq "another owner's job is never read" "$(pq -c "select public.booking_slot_from_job('$RS','rsjx','America/New_York') is null")" "t"
+eq "no owner zone: the booking's own zone" "$(pq -c "select public.booking_slot_from_job('$RSX','rsjx','America/Phoenix')->>'startUtc'")" "2027-01-20T15:00:00.000Z"
+eq "no usable zone at all: no slot" "$(pq -c "select public.booking_slot_from_job('$RSX','rsjx','Mars/Olympus') is null")" "t"
+
+rs_seed rs6 rsj6 '{"scheduledDate":"2027-01-14","scheduledStartTime":"14:30","scheduledEndTime":"16:00"}' booked
+pq -c "select public.transition_booking('rs6',null,'mt_rs6',array['booked'],'confirmed','{}'::jsonb,false,null)" >/dev/null
+eq "a customer's own confirm does not touch the slot" "$(rs_slot rs6 | cut -c1-16)" "2027-01-12 09:00"
+rs_seed rs7 rsj7 '{"scheduledDate":"2027-01-14","scheduledStartTime":"14:30","scheduledEndTime":"16:00"}'
+pq -c "select public.transition_booking('rs7','$RS',null,array['reschedule_requested'],'declined','{}'::jsonb,true,null)" >/dev/null
+eq "a decline does not touch the slot" "$(rs_slot rs7 | cut -c1-16)" "2027-01-12 09:00"
+
+# Same instants as zonedTimeToUtc (availability.js), including both DST edges
+# except the skipped hour, where the JS has no answer and the SQL keeps the job.
+if command -v node >/dev/null; then
+  for v in "2027-01-14 14:30 America/New_York" "2027-07-14 14:30 America/New_York" "2027-11-07 01:30 America/New_York" "2027-11-07 02:00 America/New_York" "2027-03-14 03:00 America/New_York" "2027-04-04 01:45 Australia/Lord_Howe" "2027-07-01 09:00 America/Phoenix" "2027-01-14 23:30 Asia/Kolkata"; do
+    set -- $v
+    js=$(node -e 'const a=require(process.argv[1]);console.log(a.zonedTimeToUtc(process.argv[2],process.argv[3],process.argv[4]))' "$HERE/../../../backend-workers/lib/booking/availability.js" "$1" "$2" "$3")
+    eq "UTC matches the Worker: $v" "$(pq -c "select to_char(public.booking_local_to_utc('$1','$2','$3') at time zone 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')")" "$js"
+  done
+else
+  bad "node not found: Worker/SQL time parity not checked"
+fi
+eq "skipped spring-forward time still resolves" "$(pq -c "select to_char(public.booking_local_to_utc('2027-03-14','02:30','America/New_York') at time zone 'UTC','HH24:MI')")" "07:30"
+eq "impossible date is NULL" "$(pq -c "select public.booking_local_to_utc('2027-02-30','09:00','America/New_York') is null")" "t"
 
 echo "== P12-025 writer fence vs claim (two real sessions)"
 # A fresh owner with an empty calendar so the only conflict is the raced write.

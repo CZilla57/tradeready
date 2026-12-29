@@ -32,6 +32,7 @@ export async function bookingManageHandler(c) {
           businessName: view.body.businessName || 'your booked business',
           slot: view.body.slot,
           uid: `${String(token).slice(0, 12)}@tradeready-booking`,
+          sequence: view.icsSequence,
         }),
         200
       );

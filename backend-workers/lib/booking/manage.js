@@ -57,6 +57,11 @@ async function manageViewCore(env, { token }) {
       status: row.data.status,
       slot: row.data.slot,
     },
+    // For the .ics only, never in the JSON body: how many times the owner has
+    // resolved a reschedule, i.e. the event's revision number.
+    icsSequence: (Array.isArray(row.data.history) ? row.data.history : []).filter(
+      (h) => h && h.event === 'resolve_reschedule'
+    ).length,
   };
 }
 
