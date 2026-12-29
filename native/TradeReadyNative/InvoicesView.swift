@@ -205,8 +205,8 @@ struct InvoicesView: View {
                     }
                 }
                 Button("Cancel", role: .cancel) { settleRequest = nil }
-            } message: { _ in
-                Text("This records the remaining balance as collected.")
+            } message: { request in
+                Text("This records the remaining \(request.invoice.balance.currency) as collected.")
             }
             .alert("Couldn't save", isPresented: Binding(
                 get: { mutationError != nil },
@@ -370,6 +370,10 @@ struct InvoiceDetailView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(alignment: .firstTextBaseline) { Text(invoice.balance.currency).font(.largeTitle.bold()); Spacer(); Text(invoice.isPaid ? "Paid" : invoice.isOverdue ? "Overdue" : "Open").foregroundStyle(invoice.isPaid ? Color.tradeSuccessText : invoice.isOverdue ? Color.tradeWarningText : .secondary) }
                             Text("of \(invoice.amount.currency) · due \(invoice.due.shortDate)").foregroundStyle(.secondary)
+                            if let deposit = store.outstandingDepositRequest(invoiceID: invoice.id) {
+                                Text("Deposit requested: \(NSDecimalNumber(decimal: deposit.amount).doubleValue.currency), unpaid")
+                                    .font(.subheadline)
+                            }
                             ContactButtons(phone: invoice.phone, email: invoice.email)
                         }.padding(.vertical, 5)
                     }
@@ -478,7 +482,9 @@ struct InvoiceDetailView: View {
                     }
                 }
                 .sheet(isPresented: $editing) { InvoiceEditor(invoice: invoice) }
-                .sheet(isPresented: $recordingPayment) { PaymentEditor(invoice: invoice) }
+                .sheet(isPresented: $recordingPayment) {
+                    PaymentEditor(invoice: invoice, deposit: store.outstandingDepositRequest(invoiceID: invoiceID)?.amount)
+                }
                 .sheet(isPresented: $showingOutreach) { NativeInvoiceOutreachView(invoiceID: invoiceID) }
                 .sheet(item: $pdfShare, onDismiss: cleanupPDFShare) { share in
                     NativeActivitySheet(items: [share.url])
@@ -500,7 +506,7 @@ struct InvoiceDetailView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("This records the remaining balance as collected.")
+                    Text("This records the remaining \(invoice.balance.currency) as collected.")
                 }
                 .alert("Couldn't save", isPresented: Binding(
                     get: { mutationError != nil },
@@ -651,7 +657,12 @@ struct PaymentEditor: View {
     @State private var paymentID: String = Payment().id
     @State private var saveError: String?
 
-    init(invoice: Invoice) { self.invoice = invoice; _amount = State(initialValue: invoice.balance) }
+    /// Opens at the deposit still being waited for, else the whole balance.
+    init(invoice: Invoice, deposit: Decimal? = nil) {
+        self.invoice = invoice
+        let asked = deposit.map { NSDecimalNumber(decimal: $0).doubleValue } ?? invoice.balance
+        _amount = State(initialValue: min(asked, invoice.balance))
+    }
 
     var body: some View {
         NavigationStack {

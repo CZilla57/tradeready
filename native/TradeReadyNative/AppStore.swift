@@ -1857,14 +1857,15 @@ final class AppStore: ObservableObject {
             let changeOrderDelta = JobInvoiceDomain.approvedChangeOrderTotal(changeOrderMirrors(job))
             // Phase 34: a re-derived amount keeps the credits already applied.
             let appliedCredit = JobInvoiceDomain.referralCreditTotal(Self.lineDrafts(of: existing))
-            let amount = changeOrderDelta != 0 ? billableBreakdown(for: job).total + appliedCredit : existing.amount
+            let jobTotal = billableBreakdown(for: job).total
+            let amount = changeOrderDelta != 0 ? jobTotal + appliedCredit : existing.amount
             var draft = NativeInvoiceFromJobDraft(
                 jobID: jobID, mode: .finalize, existingInvoiceID: invoiceID,
                 customer: existing.customer, customerID: existing.customerId ?? "",
                 number: existing.number, amount: amount, due: JobInvoiceDomain.defaultDueDate(),
                 email: existing.email, phone: existing.phone, desc: existing.desc,
                 billedFromTracked: false, finalizeChangeOrderDelta: changeOrderDelta,
-                prefillReferenceAmount: 0
+                prefillReferenceAmount: jobTotal > 0 ? jobTotal + appliedCredit : 0
             )
             draft.referralCreditAvailable = invoiceLineDrafts(for: job).isEmpty
                 ? 0 : referralCreditOwed(customerId: existing.customerId, name: existing.customer)
@@ -1901,6 +1902,10 @@ final class AppStore: ObservableObject {
     /// draft — mirroring `CreateInvoiceFromJobScreen.handleCreate`'s "build
     /// from the freshly-loaded row" comment: a sync pull that landed while the
     /// sheet sat open must not be silently overwritten with stale data.
+    ///
+    /// A deposit request saves the invoice at the full job total and records
+    /// the smaller amount as `depositRequest`, so paying the deposit leaves the
+    /// rest of the job owed. (RN saved the deposit as the invoice amount.)
     @discardableResult
     func commitInvoiceFromJob(_ draft: NativeInvoiceFromJobDraft) -> Bool {
         guard ensurePersistenceWritable() else { return false }
@@ -1970,6 +1975,10 @@ final class AppStore: ObservableObject {
                 // yields nothing (matches the RN save path exactly).
                 if !lineItems.isEmpty { result.lineItems = lineItems }
                 result.jobId = draft.jobID
+                // The full bill replaces a deposit ask that was never met.
+                if !PaymentLedger.isDepositSatisfied(NativeCashBasis.ledgerInvoice(result)) {
+                    result.depositRequest = nil
+                }
                 // `canonical(from edit:)` only re-derives paid/paidAt when
                 // `payments` itself changed — but the amount just did, so
                 // reconcile explicitly (same reasoning as `AddInvoiceScreen`'s
@@ -1981,14 +1990,20 @@ final class AppStore: ObservableObject {
                 resultInvoice = result
                 invoicePaid = result.paid
             } else {
+                let invoiceAmount = draft.mode == .requestDeposit
+                    ? max(billableBreakdown(for: job).total, draft.amount) : draft.amount
                 let screenInvoice = Invoice(
                     customerId: draft.customerID, customer: draft.customer, number: draft.number,
-                    amount: NSDecimalNumber(decimal: draft.amount).doubleValue, due: draft.due,
+                    amount: NSDecimalNumber(decimal: invoiceAmount).doubleValue, due: draft.due,
                     email: draft.email, phone: draft.phone, description: draft.desc
                 )
                 var result = try CanonicalUIAdapters.canonical(from: screenInvoice)
                 result.lineItems = lineItems.isEmpty ? nil : lineItems
                 result.jobId = draft.jobID
+                if invoiceAmount - draft.amount > FinancialDecimal.paidEpsilon {
+                    result.depositRequest = try CanonicalUIAdapters.depositRequest(
+                        amount: FinancialDecimal.cents(draft.amount))
+                }
                 invoiceRecords.append(result)
                 resultInvoice = result
                 invoicePaid = false
@@ -2675,6 +2690,17 @@ final class AppStore: ObservableObject {
             )
             return ([], ids.count, Self.bulkSettleNotSavedMessage)
         }
+    }
+
+    /// The deposit this invoice is still waiting for: nil once it has been
+    /// received or the invoice is settled, when the next ask is the balance.
+    func outstandingDepositRequest(invoiceID: String) -> Canonical.DepositRequest? {
+        guard let record = snapshot.payload.invoices?.first(where: { $0.id == invoiceID }),
+              let request = record.depositRequest, request.amount > 0
+        else { return nil }
+        let ledger = NativeCashBasis.ledgerInvoice(record)
+        guard !PaymentLedger.isFullyPaid(ledger), !PaymentLedger.isDepositSatisfied(ledger) else { return nil }
+        return request
     }
 
     /// Display-side twin of the link cache gate: returns the stored link only

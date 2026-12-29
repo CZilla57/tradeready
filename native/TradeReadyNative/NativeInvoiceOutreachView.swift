@@ -30,6 +30,8 @@ struct NativeInvoiceOutreachView: View {
     @State private var customIsPercent = true
     @State private var providerID: String = ""
     @State private var paymentLink = ""
+    /// The amount `paymentLink` charges.
+    @State private var paymentLinkAmount = 0.0
     @State private var generatingLink = false
     @State private var linkError: String?
     @State private var planEnabled = false
@@ -206,13 +208,17 @@ struct NativeInvoiceOutreachView: View {
             .nativeKeyboardDoneBar()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) } }
             .onAppear {
-                if providerID.isEmpty { providerID = store.settings.paymentProvider }
+                if providerID.isEmpty {
+                    providerID = store.settings.paymentProvider
+                    restoreDepositRequest()
+                }
                 restoreCachedLink()
                 regenerate()
             }
             .onChange(of: channel) { regenerate() }
             .onChange(of: depositMode) { handleDepositChange() }
             .onChange(of: customIsPercent) { handleDepositChange() }
+            .onChange(of: customValue) { handleDepositChange() }
             .onChange(of: planEnabled) { regenerate() }
             .onChange(of: installments) { regenerate() }
             .onChange(of: frequency) { regenerate() }
@@ -287,8 +293,9 @@ struct NativeInvoiceOutreachView: View {
     }
 
     private func handleDepositChange() {
-        // The visible link was minted for the previous amount.
-        paymentLink = ""
+        // Drop a link minted for the previous amount. Restoring a deposit ask
+        // lands here too, with a link that already matches it.
+        if abs(paymentLinkAmount - requestedAmount) > NativeInvoicePaymentLinks.epsilon { paymentLink = "" }
         linkError = nil
         regenerate()
     }
@@ -301,6 +308,19 @@ struct NativeInvoiceOutreachView: View {
         Task { await generateLink(explicit: false) }
     }
 
+    /// Reopens at the deposit still being waited for instead of the full
+    /// balance (`OutreachScreen.tsx` parity).
+    private func restoreDepositRequest() {
+        guard let request = store.outstandingDepositRequest(invoiceID: invoiceID) else { return }
+        if request.percent == 50 {
+            depositMode = .half
+        } else {
+            depositMode = .custom
+            customIsPercent = request.percent != nil
+            customValue = NSDecimalNumber(decimal: request.percent ?? request.amount).stringValue
+        }
+    }
+
     private func restoreCachedLink() {
         guard let invoice, requestedAmount > 0,
               let cached = store.cachedInvoicePaymentLink(
@@ -308,6 +328,7 @@ struct NativeInvoiceOutreachView: View {
                   amount: Decimal(requestedAmount))
         else { return }
         paymentLink = cached
+        paymentLinkAmount = requestedAmount
     }
 
     private func generateLink(explicit: Bool) async {
@@ -315,14 +336,17 @@ struct NativeInvoiceOutreachView: View {
               let provider = NativePaymentProvider(rawValue: providerID),
               requestedAmount > 0
         else { return }
+        let amount = requestedAmount
         generatingLink = true
         defer { generatingLink = false }
         do {
             let url = try await store.generateInvoicePaymentLink(
                 invoiceID: invoice.id,
-                amount: Decimal(requestedAmount),
+                amount: Decimal(amount),
                 provider: provider)
+            guard abs(amount - requestedAmount) <= NativeInvoicePaymentLinks.epsilon else { return }
             paymentLink = url.absoluteString
+            paymentLinkAmount = amount
             linkError = nil
             // Task 11.08: RN `OutreachScreen.tsx:211` — explicit generation only.
             if explicit { store.recordPaymentLinkSent(provider: provider, deposit: depositAsk != nil) }

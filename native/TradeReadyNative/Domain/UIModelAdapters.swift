@@ -164,6 +164,8 @@ struct NativeInvoiceFromJobDraft: Identifiable {
     var customer: String
     var customerID: String
     var number: String
+    /// The invoice amount, except in `requestDeposit` mode, where it is what to
+    /// collect now: the invoice itself is saved at the full job total.
     var amount: Decimal
     var due: Date
     var email: String
@@ -175,8 +177,10 @@ struct NativeInvoiceFromJobDraft: Identifiable {
     /// Non-zero only in finalize mode, when approved change orders caused the
     /// amount to be re-derived from the existing deposit invoice's amount.
     let finalizeChangeOrderDelta: Decimal
-    /// The job's current billable total, shown in the "pre-filled from job
-    /// estimate" banner (create/requestDeposit only; 0 hides the banner).
+    /// The job's current billable total: the "pre-filled from job estimate"
+    /// banner (create; 0 hides it), the total a deposit is part of
+    /// (requestDeposit), and what a finalized amount is checked against
+    /// (finalize, applied referral credits included).
     let prefillReferenceAmount: Decimal
     /// Phase 34 (spec §5.6): the referral credit owed to this job's customer
     /// when the sheet opened (create/finalize only, and only when the job
@@ -186,6 +190,14 @@ struct NativeInvoiceFromJobDraft: Identifiable {
     /// (partial application is not in v1). `amount` already has it
     /// subtracted; commit adds the matching negative line.
     var referralCreditToApply: Decimal = 0
+
+    /// Finalize only: the billable work this amount leaves out (positive) or
+    /// goes beyond (negative); 0 when they agree or the job has no price.
+    var finalizeShortfall: Decimal {
+        guard mode == .finalize, prefillReferenceAmount > 0 else { return 0 }
+        let difference = prefillReferenceAmount - referralCreditToApply - amount
+        return abs(difference) > FinancialDecimal.paidEpsilon ? difference : 0
+    }
 
     var id: String { jobID }
 }
@@ -889,6 +901,12 @@ enum CanonicalUIAdapters {
             fields["paidAt"] = .string(timestamp(value.legacyPaidAt ?? value.due))
         }
         return try decode(fields)
+    }
+
+    static func depositRequest(
+        amount: Decimal, on date: Date = .now, calendar: Calendar = .current
+    ) throws -> Canonical.DepositRequest {
+        try decode(["amount": .number(amount), "requestedAt": .string(day(date, calendar: calendar))])
     }
 
     /// Builds fresh canonical line items for an invoice created or finalized
